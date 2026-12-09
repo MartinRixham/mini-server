@@ -1,0 +1,71 @@
+name: Build bootc image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1" # weekly rebuild to pick up base image updates
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # The ISO build needs several GB; the default runner is tight on space.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+
+      - name: Set image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      # Rootful podman so bootc-image-builder can read the image from the same storage.
+      - name: Build image
+        run: |
+          sudo podman build \
+            --pull=newer \
+            --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}" \
+            --label org.opencontainers.image.revision="${{ github.sha }}" \
+            -t "$IMAGE:latest" \
+            -t "$IMAGE:${{ github.sha }}" \
+            -f Containerfile .
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMAGE:latest"
+          sudo podman push "$IMAGE:${{ github.sha }}"
+
+      - name: Build ISO
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p output
+          sudo podman run --rm --privileged \
+            --security-opt label=type:unconfined_t \
+            -v ./output:/output \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            quay.io/centos-bootc/bootc-image-builder:latest \
+            build \
+            --type anaconda-iso \
+            --chown "$(id -u):$(id -g)" \
+            "$IMAGE:latest"
+          find output -type f -exec ls -lh {} \;
+
+      - name: Upload ISO
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mini-server-iso
+          path: output/bootiso/install.iso
+          compression-level: 0
+          retention-days: 14
