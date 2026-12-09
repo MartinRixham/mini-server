@@ -68,10 +68,12 @@ jobs:
           sudo podman run --rm --privileged \
             --security-opt label=type:unconfined_t \
             -v ./output:/output \
+            -v ./config.toml:/config.toml:ro \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
             localhost/bootc-image-builder:rpm-pinned \
             build \
             --type anaconda-iso \
+            --config /config.toml \
             --chown "$(id -u):$(id -g)" \
             "$IMAGE:latest"
           find output -type f -exec ls -lh {} \;

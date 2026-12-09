@@ -1,0 +1,24 @@
+# bootc-image-builder config for the installer ISO.
+#
+# Supplying our own kickstart stops bootc-image-builder from generating its
+# default unattended one (zerombr / clearpart --all / autopart / reboot), so
+# Anaconda stops at its hub and asks for the disk, partitioning and users.
+#
+# Do NOT add partitioning (zerombr, clearpart, autopart, part ...) or a
+# reboot line here unless you want the install to run without prompting.
+# bootc-image-builder adds the ostreecontainer line itself; don't add one.
+
+[customizations.installer.kickstart]
+contents = """
+# Intentionally left free of storage and user settings: set them in the installer.
+"""
+
+# Make sure the hub shows the screens needed for a manual install.
+[customizations.installer.modules]
+enable = [
+  "org.fedoraproject.Anaconda.Modules.Localization",
+  "org.fedoraproject.Anaconda.Modules.Timezone",
+  "org.fedoraproject.Anaconda.Modules.Network",
+  "org.fedoraproject.Anaconda.Modules.Storage",
+  "org.fedoraproject.Anaconda.Modules.Users",
+]
