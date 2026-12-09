@@ -11,6 +11,9 @@
 [customizations.installer.kickstart]
 contents = """
 # Intentionally left free of storage and user settings: set them in the installer.
+# These only pre-fill the installer screens; they can still be changed there.
+keyboard --vckeymap=gb --xlayouts=gb
+timezone Europe/London --utc
 """
 
 # Make sure the hub shows the screens needed for a manual install.
