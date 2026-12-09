@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Install the shipped installer ISO into a throwaway VM, boot the result and
+# check it over SSH.
+#
+#   tests/install-test.sh ISO EXPECTED_IMAGE_REF
+#
+# The ISO is interactive, so the test boots the ISO's own kernel and initrd
+# with a test-only kickstart (added to the initrd) that %includes the ISO's
+# real kickstart and then adds the answers a person would give: wipe the
+# (virtual) disk, autopartition, lock root with an SSH key, power off.
+#
+# Needs: qemu-system-x86_64, qemu-img, KVM, OVMF, xorriso, cpio, ssh.
+# Environment overrides:
+#   OVMF_CODE / OVMF_VARS  UEFI firmware (default: Ubuntu's ovmf package)
+#   CHECK_GUI=0            skip the "Server with GUI" checks
+#   LOG_DIR                where serial logs go (default: a temp dir)
+#   INSTALL_TIMEOUT / BOOT_TIMEOUT  seconds (default 3600 / 900)
+set -euo pipefail
+
+iso=$(realpath "$1")
+expected_image=$2
+
+OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.fd}
+OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+CHECK_GUI=${CHECK_GUI:-1}
+INSTALL_TIMEOUT=${INSTALL_TIMEOUT:-3600}
+BOOT_TIMEOUT=${BOOT_TIMEOUT:-900}
+
+work=$(mktemp -d)
+LOG_DIR=${LOG_DIR:-$work}
+mkdir -p "$LOG_DIR"
+qemu_pid=
+cleanup() {
+  [ -n "$qemu_pid" ] && kill "$qemu_pid" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+log() { printf '\n==> %s\n' "$*"; }
+fail() {
+  printf '\nFAIL: %s\n' "$*" >&2
+  for f in "$LOG_DIR"/*.log; do
+    [ -f "$f" ] && { echo "--- last 50 lines of $f"; tail -n 50 "$f"; } >&2
+  done
+  exit 1
+}
+
+fw_format() { case $1 in *.qcow2) echo qcow2 ;; *) echo raw ;; esac; }
+cp "$OVMF_VARS" "$work/vars"
+chmod u+w "$work/vars"
+qemu_common=(
+  -machine q35,accel=kvm -cpu host -smp 4 -m 4096
+  -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
+  -drive "if=pflash,format=$(fw_format "$OVMF_VARS"),file=$work/vars"
+  -drive "file=$work/disk.qcow2,if=virtio,format=qcow2"
+  -display none
+)
+
+log "Reading boot options from the ISO"
+xorriso -osirrox on -indev "$iso" \
+  -extract /images/pxeboot/vmlinuz "$work/vmlinuz" \
+  -extract /images/pxeboot/initrd.img "$work/initrd.img" \
+  -extract /EFI/BOOT/grub.cfg "$work/grub.cfg" 2>/dev/null
+chmod u+w "$work/initrd.img"
+stage2=$(grep -om1 'inst\.stage2=[^ ]*' "$work/grub.cfg") || fail "no inst.stage2 in grub.cfg"
+iso_ks=$(grep -om1 'inst\.ks=[^ ]*' "$work/grub.cfg") || fail "no inst.ks in grub.cfg"
+iso_ks_path=${iso_ks##*:}
+echo "$stage2"
+echo "$iso_ks (included from the test kickstart)"
+
+ssh-keygen -q -t ed25519 -N '' -f "$work/id"
+mkdir "$work/ks"
+cat > "$work/ks/test.ks" <<EOF
+%include /run/install/repo${iso_ks_path}
+cmdline
+zerombr
+clearpart --all --initlabel --disklabel=gpt
+autopart --nohome --noswap
+rootpw --lock
+sshkey --username=root "$(cat "$work/id.pub")"
+firstboot --disable
+poweroff
+EOF
+# An uncompressed cpio appended to the initrd adds /test.ks to it.
+(cd "$work/ks" && echo test.ks | cpio --quiet -o -H newc) >> "$work/initrd.img"
+
+qemu-img create -q -f qcow2 "$work/disk.qcow2" 40G
+
+log "Installing (serial log: $LOG_DIR/install.log)"
+rc=0
+timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" \
+  -cdrom "$iso" \
+  -kernel "$work/vmlinuz" -initrd "$work/initrd.img" \
+  -append "$stage2 inst.ks=file:/test.ks inst.cmdline console=ttyS0" \
+  -nic user,model=virtio-net-pci \
+  -serial "file:$LOG_DIR/install.log" -no-reboot || rc=$?
+[ "$rc" = 124 ] && fail "install did not finish within ${INSTALL_TIMEOUT}s"
+[ "$rc" = 0 ] || fail "qemu exited with $rc during install"
+
+log "Booting the installed disk (serial log: $LOG_DIR/boot.log)"
+port=2222
+qemu-system-x86_64 "${qemu_common[@]}" \
+  -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
+  -serial "file:$LOG_DIR/boot.log" &
+qemu_pid=$!
+
+vm() {
+  ssh -q -i "$work/id" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    root@127.0.0.1 "$@"
+}
+deadline=$((SECONDS + BOOT_TIMEOUT))
+until vm true 2>/dev/null; do
+  kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
+  [ "$SECONDS" -lt "$deadline" ] || fail "no SSH within ${BOOT_TIMEOUT}s of boot"
+  sleep 10
+done
+echo "SSH is up"
+
+log "Checking the installed system"
+state=$(vm systemctl is-system-running --wait || true)
+echo "system state: $state"
+if [ "$state" != running ]; then
+  vm systemctl --failed --no-pager || true
+  fail "system is '$state', not 'running'"
+fi
+
+vm bootc status
+booted=$(vm bootc status --format=json | python3 -c \
+  'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
+[ "$booted" = "$expected_image" ] || fail "bootc tracks '$booted', expected '$expected_image'"
+echo "bootc tracks $booted"
+
+if [ "$CHECK_GUI" = 1 ]; then
+  target=$(vm systemctl get-default)
+  [ "$target" = graphical.target ] || fail "default target is $target"
+  vm systemctl is-active --quiet gdm || fail "gdm is not running"
+  echo "graphical.target is the default and gdm is running"
+fi
+
+vm systemctl poweroff || true
+wait "$qemu_pid" || true
+qemu_pid=
+log "PASS"

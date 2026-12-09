@@ -39,13 +39,6 @@ jobs:
             -t "$IMAGE:${{ github.sha }}" \
             -f Containerfile .
 
-      - name: Push image
-        if: github.event_name != 'pull_request'
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          sudo podman push "$IMAGE:latest"
-          sudo podman push "$IMAGE:${{ github.sha }}"
-
       # WORKAROUND: rpm 4.19.1.1-30.el10 in the CentOS Stream 10 based builder
       # fails to install AlmaLinux 10 packages ("error reading from file ...").
       # Pin rpm back to -29 until this is fixed upstream, then drop this step
@@ -77,6 +70,31 @@ jobs:
             --chown "$(id -u):$(id -g)" \
             "$IMAGE:latest"
           find output -type f -exec ls -lh {} \;
+
+      # Install the ISO in a VM and boot the result. Runs before the push so a
+      # broken nightly never reaches machines that update from the registry.
+      - name: Test install and boot
+        if: github.event_name != 'pull_request'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso cpio
+          sudo chmod 666 /dev/kvm
+          LOG_DIR=test-logs tests/install-test.sh output/bootiso/install.iso "$IMAGE:latest"
+
+      - name: Upload test logs
+        if: failure() && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-test-logs
+          path: test-logs/
+          if-no-files-found: ignore
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman push "$IMAGE:latest"
+          sudo podman push "$IMAGE:${{ github.sha }}"
 
       - name: Upload ISO
         if: github.event_name != 'pull_request'
