@@ -89,6 +89,15 @@ poweroff
 mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=info\n' \
   > /etc/systemd/journald.conf.d/test-console.conf
+# Show the network profiles the installer wrote (install.log).
+{
+  echo '--- NetworkManager profiles written by the installer'
+  for f in /etc/NetworkManager/system-connections/* \
+           /var/lib/NetworkManager/no-auto-default.state; do
+    [ -e "\$f" ] && { echo "### \$f"; cat "\$f"; }
+  done
+  echo '--- end of NetworkManager profiles'
+} > /dev/ttyS0 2>&1 || true
 %end
 EOF
 # An uncompressed cpio appended to the initrd adds /test.ks to it.
