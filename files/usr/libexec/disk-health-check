@@ -1,0 +1,39 @@
+#!/bin/bash
+# Fail, saying why, when a disk is missing from the btrfs root or a boot
+# mirror, when btrfs holds data that is no longer mirrored (written while
+# degraded), or when btrfs has seen I/O errors. A failed disk-health.service
+# shows in 'systemctl status', 'systemctl --failed' and at SSH login.
+problems=()
+
+if show=$(btrfs filesystem show /sysroot 2>&1); then
+  grep -qi missing <<<"$show" && problems+=("btrfs root volume has missing disks")
+  if [ "$(grep -c devid <<<"$show")" -ge 2 ] &&
+     btrfs filesystem df /sysroot | grep -Eq '^(Data|Metadata|System), (single|DUP)'; then
+    problems+=("btrfs root has data that is not mirrored; once all disks are present run:" \
+               "  btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /sysroot")
+  fi
+  btrfs device stats --check /sysroot >/dev/null ||
+    problems+=("btrfs has recorded I/O errors: see 'btrfs device stats /sysroot'")
+fi
+
+for md in /sys/block/md*/md; do
+  [ -e "$md/degraded" ] || continue
+  name=$(basename "$(dirname "$md")")
+  [ "$(cat "$md/degraded")" = 0 ] ||
+    problems+=("RAID mirror /dev/$name ($(findmnt -no TARGET "/dev/$name" | head -1)) is missing a disk")
+done
+
+motd=/run/motd.d/50-disk-health
+if [ ${#problems[@]} -eq 0 ]; then
+  rm -f "$motd"
+  echo "disks OK"
+  exit 0
+fi
+mkdir -p /run/motd.d
+{
+  echo "*** DISK PROBLEM ***"
+  printf '%s\n' "${problems[@]}"
+  echo
+} > "$motd"
+printf '<2>%s\n' "${problems[@]}"
+exit 1

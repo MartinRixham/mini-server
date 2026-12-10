@@ -1,0 +1,10 @@
+[Unit]
+Description=Mount the btrfs root degraded if a disk is missing
+DefaultDependencies=no
+After=systemd-udev-trigger.service
+Conflicts=initrd-switch-root.target
+Before=initrd-switch-root.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/btrfs-degraded-wait

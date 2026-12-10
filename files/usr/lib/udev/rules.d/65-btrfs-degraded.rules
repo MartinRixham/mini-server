@@ -1,0 +1,5 @@
+# 64-btrfs.rules hides a btrfs device from systemd (SYSTEMD_READY=0) until
+# every member of its volume has appeared, so a volume with a dead disk never
+# mounts. Once btrfs-degraded-wait has given up waiting and created
+# /run/btrfs-degraded, let systemd use it anyway.
+SUBSYSTEM=="block", ACTION!="remove", ENV{ID_FS_TYPE}=="btrfs", ENV{ID_BTRFS_READY}=="0", TEST=="/run/btrfs-degraded", ENV{SYSTEMD_READY}="1"

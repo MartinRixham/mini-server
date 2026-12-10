@@ -22,8 +22,18 @@ RUN printf '[main]\nno-auto-default=\n' \
 RUN printf '[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd\n' \
       > /usr/lib/systemd/zram-generator.conf
 
+# Keep booting when one disk of the RAID1 btrfs root dies (see the installer
+# kickstart in config.toml): rootflags=degraded, plus a dracut module that
+# lets the initrd mount the root degraded once it has waited 30s for missing
+# disks. The /boot and /boot/efi md mirrors are started degraded by mdadm's
+# own last-resort timer. disk-health.timer then reports the missing disk.
+# The initramfs ships prebuilt in the image, so rebuild it to add the module.
+COPY files/ /
+RUN kver=$(ls /usr/lib/modules) && \
+    DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
+    systemctl enable disk-health.timer
+
 # Add packages and configuration for the server here, e.g.:
 # RUN dnf -y install tmux && dnf clean all
-# COPY files/ /
 
 RUN bootc container lint

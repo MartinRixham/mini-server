@@ -1,0 +1,7 @@
+[Unit]
+Description=Check the root btrfs volume and boot mirrors for missing disks
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/disk-health-check

@@ -54,10 +54,10 @@ qemu_common=(
   -machine q35,accel=kvm -cpu host -smp 4 -m 4096
   -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
   -drive "if=pflash,format=$(fw_format "$OVMF_VARS"),file=$work/vars"
-  -drive "file=$work/disk.qcow2,if=virtio,format=qcow2"
-  -drive "file=$work/disk2.qcow2,if=virtio,format=qcow2"
   -display none
 )
+disk1=(-drive "file=$work/disk.qcow2,if=virtio,format=qcow2")
+disk2=(-drive "file=$work/disk2.qcow2,if=virtio,format=qcow2")
 
 log "Reading boot options from the ISO"
 xorriso -osirrox on -indev "$iso" \
@@ -107,7 +107,7 @@ qemu-img create -q -f qcow2 "$work/disk2.qcow2" 20G
 
 log "Installing (serial log: $LOG_DIR/install.log)"
 rc=0
-timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" \
+timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" "${disk1[@]}" "${disk2[@]}" \
   -cdrom "$iso" \
   -kernel "$work/vmlinuz" -initrd "$work/initrd.img" \
   -append "$stage2 inst.ks=file:/test.ks inst.cmdline console=ttyS0" \
@@ -116,26 +116,36 @@ timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" \
 [ "$rc" = 124 ] && fail "install did not finish within ${INSTALL_TIMEOUT}s"
 [ "$rc" = 0 ] || fail "qemu exited with $rc during install"
 
-log "Booting the installed disk (serial log: $LOG_DIR/boot.log)"
 port=2222
-qemu-system-x86_64 "${qemu_common[@]}" \
-  -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
-  -serial "file:$LOG_DIR/boot.log" &
-qemu_pid=$!
-
 vm() {
   ssh -i "$work/id" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
     -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     root@127.0.0.1 "$@"
 }
-deadline=$((SECONDS + BOOT_TIMEOUT))
-until ssh_err=$(vm true 2>&1); do
-  kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
-  [ "$SECONDS" -lt "$deadline" ] ||
-    fail "no SSH within ${BOOT_TIMEOUT}s of boot; last ssh error: ${ssh_err:-<none>}"
-  sleep 10
-done
-echo "SSH is up"
+# boot_vm LOG_NAME QEMU_DISK_ARGS...: boot the installed system, wait for SSH.
+boot_vm() {
+  local name=$1; shift
+  qemu-system-x86_64 "${qemu_common[@]}" "$@" \
+    -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
+    -serial "file:$LOG_DIR/$name.log" &
+  qemu_pid=$!
+  local deadline=$((SECONDS + BOOT_TIMEOUT)) ssh_err
+  until ssh_err=$(vm true 2>&1); do
+    kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
+    [ "$SECONDS" -lt "$deadline" ] ||
+      fail "no SSH within ${BOOT_TIMEOUT}s of boot; last ssh error: ${ssh_err:-<none>}"
+    sleep 10
+  done
+  echo "SSH is up"
+}
+shutdown_vm() {
+  vm systemctl poweroff || true
+  wait "$qemu_pid" || true
+  qemu_pid=
+}
+
+log "Booting the installed disks (serial log: $LOG_DIR/boot.log)"
+boot_vm boot "${disk1[@]}" "${disk2[@]}"
 
 log "Checking the installed system"
 state=$(vm systemctl is-system-running --wait || true)
@@ -175,7 +185,27 @@ if [ "$CHECK_GUI" = 1 ]; then
   echo "graphical.target is the default and gdm is running"
 fi
 
-vm systemctl poweroff || true
-wait "$qemu_pid" || true
-qemu_pid=
+grep -qw rootflags=degraded <<<"$(vm cat /proc/cmdline)" ||
+  fail "rootflags=degraded is not on the kernel command line: $(vm cat /proc/cmdline)"
+vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is not enabled"
+vm systemctl start disk-health.service || fail "disk-health reports a problem with both disks present"
+echo "degraded boot is set up and disk-health passes"
+shutdown_vm
+
+# The first disk holds the boot entry the installer made, so without it the
+# firmware has to fall back to the second disk's copy of the EFI partition.
+log "Booting with the first disk removed (serial log: $LOG_DIR/boot-degraded.log)"
+boot_vm boot-degraded "${disk2[@]}"
+vm findmnt /sysroot || fail "root is not mounted"
+vm cat /proc/mdstat || true
+for m in /boot /boot/efi; do
+  vm findmnt "$m" || fail "$m is not mounted with a disk missing"
+done
+if vm systemctl start disk-health.service; then
+  fail "disk-health passed with a disk missing"
+fi
+vm journalctl -b -u disk-health.service --no-pager -n 20 || true
+vm cat /run/motd.d/50-disk-health || fail "no disk warning for SSH logins"
+echo "booted with a disk missing and disk-health reports it"
+shutdown_vm
 log "PASS"

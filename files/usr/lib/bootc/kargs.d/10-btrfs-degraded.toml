@@ -1,0 +1,4 @@
+# Let the RAID1 btrfs root mount with a disk missing. This alone does nothing
+# while every disk is present: the initrd still waits for all of them first
+# (see dracut module 91btrfs-degraded).
+kargs = ["rootflags=degraded"]

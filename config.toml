@@ -76,6 +76,15 @@ raid=
 } > /tmp/part.ks
 cat /tmp/part.ks
 %end
+
+# Anaconda writes a / line to fstab with btrfs mount options. On bootc, / is
+# a composefs overlay mounted by the initrd (from root= and rootflags=), so
+# systemd-remount-fs fails applying those options to it and the system
+# starts 'degraded'. bootc's own installer writes no / line; do the same.
+%post
+awk '$2 != "/"' /etc/fstab > /etc/fstab.new && mv /etc/fstab.new /etc/fstab
+cat /etc/fstab
+%end
 '''
 
 # Make sure the hub shows the screens needed for a manual install.

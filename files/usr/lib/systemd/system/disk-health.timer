@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for missing disks at boot and hourly
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target
