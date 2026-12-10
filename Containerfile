@@ -28,7 +28,7 @@ RUN kver=$(ls /usr/lib/modules) && \
 # toolbox-terminal starts users' interactive terminals inside a toolbox
 # container (root and SSH shells stay on the host).
 RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
-    dnf -y install zellij toolbox-terminal && \
+    dnf -y install zellij toolbox-terminal video-drivers-amd && \
     dnf clean all
 
 RUN bootc container lint
