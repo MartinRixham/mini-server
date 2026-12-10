@@ -12,7 +12,7 @@ RUN dnf -y group install server-product-environment gnome-desktop && \
     systemctl set-default graphical.target
 
 # Keep booting when one disk of the RAID1 btrfs root dies (see the installer
-# kickstart in config.toml): rootflags=degraded, plus a dracut module that
+# kickstart in installer/install.ks): rootflags=degraded, plus a dracut module that
 # lets the initrd mount the root degraded once it has waited 30s for missing
 # disks. The /boot and /boot/efi md mirrors are started degraded by mdadm's
 # own last-resort timer. disk-health.timer then reports the missing disk.

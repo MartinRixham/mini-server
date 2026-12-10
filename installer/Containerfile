@@ -1,0 +1,87 @@
+# The installer ISO's own system: Anaconda in a bootable container, which
+# image-builder turns into an ISO (`image-builder build generic-iso`, see
+# .github/workflows/build.yml). image-builder also copies the server image
+# (PAYLOAD_REF) into this system's container storage, and install.ks installs
+# it from there.
+#
+# This replaces bootc-image-builder's anaconda-iso, which built the installer
+# from RPMs with the builder's own rpm and is being retired upstream. Based on
+# https://osbuild.org/docs/developer-guide/projects/image-builder/advanced/bootc/isos/
+# and https://github.com/osbuild/bootc-foundry (stream10-installer).
+#
+#   podman build --build-arg PAYLOAD_REF=ghcr.io/OWNER/mini-server:latest \
+#     -t localhost/mini-server-installer installer/
+FROM quay.io/fedora/fedora-bootc:45
+
+ARG PAYLOAD_REF
+RUN test -n "$PAYLOAD_REF" || { echo "set --build-arg PAYLOAD_REF" >&2; exit 1; }
+
+# Anaconda and what it needs to run from a live image. fuse-overlayfs lets
+# container storage work on the live system's overlay root. xorriso and
+# squashfs-tools are used by image-builder to make the ISO from this image.
+RUN dnf -y install \
+      anaconda \
+      anaconda-install-img-deps \
+      anaconda-dracut \
+      dracut-config-generic \
+      dracut-network \
+      net-tools \
+      grub2-efi-x64-cdboot \
+      grub2-pc-modules \
+      plymouth \
+      default-fonts-core-sans \
+      default-fonts-other-sans \
+      google-noto-sans-cjk-fonts \
+      fuse-overlayfs \
+      jq \
+      xorriso \
+      squashfs-tools && \
+    dnf clean all
+
+# bootc images keep the EFI binaries in /usr/lib/efi; the ISO needs them in
+# /boot/efi. grub2-pc-modules (/usr/lib/grub/i386-pc) makes the ISO boot on
+# BIOS machines as well as UEFI.
+RUN mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
+
+# The kickstart. inst.ks=file: reads it from the initramfs (added below); it is
+# also in the installer's root, where the install test %includes it.
+COPY install.ks /usr/share/mini-server/install.ks
+RUN sed -i "s|@PAYLOAD_REF@|$PAYLOAD_REF|g" /usr/share/mini-server/install.ks && \
+    ! grep -n @PAYLOAD_REF@ /usr/share/mini-server/install.ks
+
+# The ISO: its volume label (which inst.stage2 finds it by) and boot menu.
+RUN mkdir -p /usr/lib/image-builder/bootc && \
+    printf '%s\n' \
+      'label: "mini-server-installer"' \
+      'grub2:' \
+      '  timeout: 5' \
+      '  entries:' \
+      '    - name: "Install mini-server"' \
+      '      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=mini-server-installer inst.ks=file:/usr/share/mini-server/install.ks quiet"' \
+      '      initrd: "/images/pxeboot/initrd.img"' \
+      > /usr/lib/image-builder/bootc/iso.yaml
+
+# What lorax normally does to make Anaconda run: an install user whose shell
+# is Anaconda, Anaconda as the boot target, the repos moved out of dnf's way.
+RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/passwd && \
+    echo "install::14438:0:99999:7:::" >> /etc/shadow && \
+    passwd -d root && \
+    mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives && \
+    mv /etc/yum.repos.d /etc/anaconda.repos.d && \
+    ln -s /usr/lib/systemd/system/anaconda.target /etc/systemd/system/default.target && \
+    rm -v /usr/lib/systemd/system-generators/systemd-gpt-auto-generator && \
+    ln -sf /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service && \
+    mkdir -p /usr/lib/systemd/logind.conf.d && \
+    printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf && \
+    for u in pipewire.service pipewire.socket; do \
+      mkdir -p "/etc/systemd/user/$u.d" && \
+      printf '[Unit]\nConditionUser=\n' > "/etc/systemd/user/$u.d/allowroot.conf"; \
+    done
+
+# Installer initramfs: Anaconda's dracut module, plus the kickstart.
+RUN mkdir -p "$(realpath /root)" && \
+    kver=$(ls /usr/lib/modules) && \
+    DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly \
+      --add anaconda \
+      --install /usr/share/mini-server/install.ks \
+      "/usr/lib/modules/$kver/initramfs.img" "$kver"

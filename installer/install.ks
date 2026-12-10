@@ -1,17 +1,23 @@
-# bootc-image-builder config for the installer ISO.
+# Kickstart for the installer ISO (see installer/Containerfile).
 #
-# Supplying our own kickstart stops bootc-image-builder from generating its
-# default unattended one (zerombr / clearpart --all / autopart / reboot).
-# Partitioning is set here, but users are not, so Anaconda still stops at its
-# hub and asks for them: nothing is written to disk until someone presses
-# "Begin Installation".
-#
+# Nothing here sets users, so Anaconda stops at its hub and asks for them:
+# nothing is written to disk until someone presses "Begin Installation".
 # Do NOT add users (rootpw, user) together with a reboot line unless you want
 # the install to wipe every disk without prompting.
-# bootc-image-builder adds the ostreecontainer line itself; don't add one.
+#
+# The PAYLOAD_REF placeholders below are replaced with the server image when
+# the installer is built (installer/Containerfile).
 
-[customizations.installer.kickstart]
-contents = '''
+# Install the server image from the copy embedded in the ISO (no network
+# needed), then make the installed system track it in the registry, so
+# `bootc upgrade` pulls updates from there.
+ostreecontainer --url=@PAYLOAD_REF@ --transport=containers-storage --no-signature-verification
+%post --erroronfail
+set -e
+bootc switch --mutate-in-place --transport registry @PAYLOAD_REF@
+%end
+
+
 # Intentionally left free of user settings: set them in the installer.
 # These only pre-fill the installer screens; they can still be changed there.
 keyboard --vckeymap=gb --xlayouts=gb
@@ -85,14 +91,3 @@ cat /tmp/part.ks
 awk '$2 != "/"' /etc/fstab > /etc/fstab.new && mv /etc/fstab.new /etc/fstab
 cat /etc/fstab
 %end
-'''
-
-# Make sure the hub shows the screens needed for a manual install.
-[customizations.installer.modules]
-enable = [
-  "org.fedoraproject.Anaconda.Modules.Localization",
-  "org.fedoraproject.Anaconda.Modules.Timezone",
-  "org.fedoraproject.Anaconda.Modules.Network",
-  "org.fedoraproject.Anaconda.Modules.Storage",
-  "org.fedoraproject.Anaconda.Modules.Users",
-]

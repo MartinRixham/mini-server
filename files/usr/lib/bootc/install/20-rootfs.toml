@@ -1,5 +1,5 @@
-# Root filesystem for bootc installs. bootc-image-builder refuses to build
-# the ISO without one, and Fedora's base image doesn't set it. The installer
-# kickstart in config.toml makes the root btrfs (RAID1), so match that.
+# Root filesystem for `bootc install` (to-disk, and image-builder's disk
+# images). Fedora's base image doesn't set one. The installer kickstart in
+# installer/install.ks makes the root btrfs (RAID1), so match that.
 [install]
 root-fs-type = "btrfs"

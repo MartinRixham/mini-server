@@ -28,7 +28,7 @@ jobs:
       - name: Set image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
-      # Rootful podman so bootc-image-builder can read the image from the same storage.
+      # Rootful podman so image-builder can read the images from the same storage.
       - name: Build image
         run: |
           sudo podman build \
@@ -39,6 +39,20 @@ jobs:
             -t "$IMAGE:${{ github.sha }}" \
             -f Containerfile .
 
+      # The installer ISO's own system: Anaconda in a bootable container, with
+      # the kickstart, made for this image (see installer/Containerfile).
+      - name: Build installer image
+        run: |
+          sudo podman build \
+            --pull=newer \
+            --build-arg PAYLOAD_REF="$IMAGE:latest" \
+            -t localhost/mini-server-installer:latest \
+            installer/
+
+      # image-builder makes the installer image into an ISO and embeds the
+      # server image in it. It runs in a Fedora container, so the ISO is built
+      # with Fedora's own tools (bootc-image-builder's CentOS rpm can't read
+      # Fedora 45 packages: https://github.com/osbuild/image-builder/issues/2879).
       - name: Build ISO
         if: github.event_name != 'pull_request'
         run: |
@@ -46,15 +60,28 @@ jobs:
           sudo podman run --rm --privileged \
             --security-opt label=type:unconfined_t \
             -v ./output:/output \
-            -v ./config.toml:/config.toml:ro \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
-            quay.io/centos-bootc/bootc-image-builder:latest \
-            build \
-            --type anaconda-iso \
-            --config /config.toml \
-            --chown "$(id -u):$(id -g)" \
-            "$IMAGE:latest"
+            -e IMAGE \
+            quay.io/fedora/fedora:45 \
+            bash -euxc '
+              dnf -y -q install image-builder podman
+              # image-builder runs the images with podman; nested, podman fails
+              # mounting /run/secrets, which this config asks for. Not needed here.
+              rm -f /usr/share/containers/mounts.conf /etc/containers/mounts.conf
+              image-builder version
+              image-builder build generic-iso \
+                --bootc-ref localhost/mini-server-installer:latest \
+                --bootc-installer-payload-ref "$IMAGE:latest" \
+                --bootc-default-fs ext4 \
+                --output-dir /output \
+                --output-name install
+            '
+          sudo chown -R "$(id -u):$(id -g)" output
           find output -type f -exec ls -lh {} \;
+          iso=$(find output -name '*.iso' | head -n1)
+          [ -n "$iso" ] || { echo "no ISO in output/" >&2; exit 1; }
+          mkdir -p output/bootiso
+          [ "$iso" = output/bootiso/install.iso ] || mv "$iso" output/bootiso/install.iso
 
       # Install the ISO in a VM and boot the result. Runs before the push so a
       # broken nightly never reaches machines that update from the registry.

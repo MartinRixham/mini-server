@@ -67,14 +67,20 @@ xorriso -osirrox on -indev "$iso" \
 chmod u+w "$work/initrd.img"
 stage2=$(grep -om1 'inst\.stage2=[^ ]*' "$work/grub.cfg") || fail "no inst.stage2 in grub.cfg"
 iso_ks=$(grep -om1 'inst\.ks=[^ ]*' "$work/grub.cfg") || fail "no inst.ks in grub.cfg"
-iso_ks_path=${iso_ks##*:}
+# The test kickstart %includes the ISO's: inst.ks=file:PATH is a file in the
+# installer system, hd:LABEL:PATH one on the ISO (mounted at
+# /run/install/repo).
+case $iso_ks in
+  inst.ks=file:*) iso_ks_include=${iso_ks#inst.ks=file:} ;;
+  *) iso_ks_include=/run/install/repo${iso_ks##*:} ;;
+esac
 echo "$stage2"
-echo "$iso_ks (included from the test kickstart)"
+echo "$iso_ks (included from the test kickstart as $iso_ks_include)"
 
 ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 mkdir "$work/ks"
 cat > "$work/ks/test.ks" <<EOF
-%include /run/install/repo${iso_ks_path}
+%include ${iso_ks_include}
 cmdline
 rootpw --lock
 sshkey --username=root "$(cat "$work/id.pub")"
