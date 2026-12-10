@@ -80,6 +80,14 @@ rootpw --lock
 sshkey --username=root "$(cat "$work/id.pub")"
 firstboot --disable
 poweroff
+
+# Test-only: copy the installed system's journal to the serial console so
+# boot.log shows why SSH fails (network, sshd, key auth).
+%post
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=info\n' \
+  > /etc/systemd/journald.conf.d/test-console.conf
+%end
 EOF
 # An uncompressed cpio appended to the initrd adds /test.ks to it.
 (cd "$work/ks" && echo test.ks | cpio --quiet -o -H newc) >> "$work/initrd.img"
@@ -105,14 +113,15 @@ qemu-system-x86_64 "${qemu_common[@]}" \
 qemu_pid=$!
 
 vm() {
-  ssh -q -i "$work/id" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
-    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  ssh -i "$work/id" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
+    -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     root@127.0.0.1 "$@"
 }
 deadline=$((SECONDS + BOOT_TIMEOUT))
-until vm true 2>/dev/null; do
+until ssh_err=$(vm true 2>&1); do
   kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
-  [ "$SECONDS" -lt "$deadline" ] || fail "no SSH within ${BOOT_TIMEOUT}s of boot"
+  [ "$SECONDS" -lt "$deadline" ] ||
+    fail "no SSH within ${BOOT_TIMEOUT}s of boot; last ssh error: ${ssh_err:-<none>}"
   sleep 10
 done
 echo "SSH is up"
