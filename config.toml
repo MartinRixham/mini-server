@@ -1,16 +1,18 @@
 # bootc-image-builder config for the installer ISO.
 #
 # Supplying our own kickstart stops bootc-image-builder from generating its
-# default unattended one (zerombr / clearpart --all / autopart / reboot), so
-# Anaconda stops at its hub and asks for the disk, partitioning and users.
+# default unattended one (zerombr / clearpart --all / autopart / reboot).
+# Partitioning is set here, but users are not, so Anaconda still stops at its
+# hub and asks for them: nothing is written to disk until someone presses
+# "Begin Installation".
 #
-# Do NOT add partitioning (zerombr, clearpart, autopart, part ...) or a
-# reboot line here unless you want the install to run without prompting.
+# Do NOT add users (rootpw, user) together with a reboot line unless you want
+# the install to wipe every disk without prompting.
 # bootc-image-builder adds the ostreecontainer line itself; don't add one.
 
 [customizations.installer.kickstart]
 contents = """
-# Intentionally left free of storage and user settings: set them in the installer.
+# Intentionally left free of user settings: set them in the installer.
 # These only pre-fill the installer screens; they can still be changed there.
 keyboard --vckeymap=gb --xlayouts=gb
 timezone Europe/London --utc
@@ -20,6 +22,14 @@ network --device=link --bootproto=dhcp --onboot=yes --activate
 # Anaconda sets the default systemd target itself, overriding the image's
 # graphical.target with multi-user.target after a text install. Keep graphical.
 xconfig --startxonboot
+# Wipe every disk (Anaconda leaves out the install media) and make one btrfs
+# volume across all of them. Autopart also adds the EFI system partition and
+# an ext4 /boot on the first disk. No swap partition: zram is set up in the
+# image. No home subvolume: on bootc /home is a link into /var, which is
+# already on the same volume.
+zerombr
+clearpart --all --initlabel --disklabel=gpt
+autopart --type=btrfs --nohome --noswap
 """
 
 # Make sure the hub shows the screens needed for a manual install.

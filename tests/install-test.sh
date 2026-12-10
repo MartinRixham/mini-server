@@ -6,8 +6,8 @@
 #
 # The ISO is interactive, so the test boots the ISO's own kernel and initrd
 # with a test-only kickstart (added to the initrd) that %includes the ISO's
-# real kickstart and then adds the answers a person would give: wipe the
-# (virtual) disk, autopartition, lock root with an SSH key, power off.
+# real kickstart (which sets up partitioning) and then adds the answers a
+# person would give: lock root with an SSH key, power off.
 # Networking is deliberately left unset: the image must bring the NIC up on
 # its own.
 #
@@ -55,6 +55,7 @@ qemu_common=(
   -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
   -drive "if=pflash,format=$(fw_format "$OVMF_VARS"),file=$work/vars"
   -drive "file=$work/disk.qcow2,if=virtio,format=qcow2"
+  -drive "file=$work/disk2.qcow2,if=virtio,format=qcow2"
   -display none
 )
 
@@ -75,9 +76,6 @@ mkdir "$work/ks"
 cat > "$work/ks/test.ks" <<EOF
 %include /run/install/repo${iso_ks_path}
 cmdline
-zerombr
-clearpart --all --initlabel --disklabel=gpt
-autopart --nohome --noswap
 rootpw --lock
 sshkey --username=root "$(cat "$work/id.pub")"
 firstboot --disable
@@ -103,7 +101,9 @@ EOF
 # An uncompressed cpio appended to the initrd adds /test.ks to it.
 (cd "$work/ks" && echo test.ks | cpio --quiet -o -H newc) >> "$work/initrd.img"
 
+# Two disks, to check the btrfs volume spans every drive.
 qemu-img create -q -f qcow2 "$work/disk.qcow2" 40G
+qemu-img create -q -f qcow2 "$work/disk2.qcow2" 20G
 
 log "Installing (serial log: $LOG_DIR/install.log)"
 rc=0
@@ -144,6 +144,12 @@ if [ "$state" != running ]; then
   vm systemctl --failed --no-pager || true
   fail "system is '$state', not 'running'"
 fi
+
+# / is a composefs overlay on bootc; the real root filesystem is /sysroot.
+vm btrfs filesystem show /sysroot || true
+devices=$(vm findmnt -no FSTYPE /sysroot || true),$(vm btrfs filesystem show /sysroot | grep -c devid || true)
+[ "$devices" = btrfs,2 ] || fail "root is not one btrfs volume on both disks (fstype,devices: $devices)"
+echo "root is a btrfs volume across both disks"
 
 vm bootc status
 booted=$(vm bootc status --format=json | python3 -c \
