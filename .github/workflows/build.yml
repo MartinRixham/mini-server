@@ -39,21 +39,6 @@ jobs:
             -t "$IMAGE:${{ github.sha }}" \
             -f Containerfile .
 
-      # WORKAROUND: rpm 4.19.1.1-30.el10 in the CentOS Stream 10 based builder
-      # fails to install AlmaLinux 10 packages ("error reading from file ...").
-      # Pin rpm back to -29 until this is fixed upstream, then drop this step
-      # and use quay.io/centos-bootc/bootc-image-builder:latest directly.
-      - name: Prepare image builder
-        if: github.event_name != 'pull_request'
-        run: |
-          v=4.19.1.1-29.el10
-          printf '%s\n' \
-            'FROM quay.io/centos-bootc/bootc-image-builder:latest' \
-            "RUN dnf -y downgrade rpm-$v rpm-libs-$v rpm-build-libs-$v rpm-sign-libs-$v rpm-plugin-syslog-$v python3-rpm-$v && dnf clean all" \
-            > "$RUNNER_TEMP/Containerfile.bib"
-          sudo podman build --pull=newer -t localhost/bootc-image-builder:rpm-pinned \
-            -f "$RUNNER_TEMP/Containerfile.bib" "$RUNNER_TEMP"
-
       - name: Build ISO
         if: github.event_name != 'pull_request'
         run: |
@@ -63,7 +48,7 @@ jobs:
             -v ./output:/output \
             -v ./config.toml:/config.toml:ro \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
-            localhost/bootc-image-builder:rpm-pinned \
+            quay.io/centos-bootc/bootc-image-builder:latest \
             build \
             --type anaconda-iso \
             --config /config.toml \
