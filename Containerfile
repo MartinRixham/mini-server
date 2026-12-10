@@ -16,6 +16,12 @@ RUN dnf -y group install graphical-server-environment && \
 RUN printf '[main]\nno-auto-default=\n' \
       > /usr/lib/NetworkManager/conf.d/50-auto-default.conf
 
+# Compressed swap in RAM. zram-generator is in the base image, but without a
+# config (Fedora ships one in zram-generator-defaults; AlmaLinux doesn't) it
+# creates no device.
+RUN printf '[zram0]\nzram-size = min(ram / 2, 8192)\ncompression-algorithm = zstd\n' \
+      > /usr/lib/systemd/zram-generator.conf
+
 # Add packages and configuration for the server here, e.g.:
 # RUN dnf -y install tmux && dnf clean all
 # COPY files/ /
