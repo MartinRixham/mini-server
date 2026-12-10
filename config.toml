@@ -24,8 +24,11 @@ network --device=link --bootproto=dhcp --onboot=yes --activate
 xconfig --startxonboot
 # Partitioning is written by the %pre script below, which runs before this
 # line is read: every disk is wiped and one btrfs volume, RAID1 for data and
-# metadata, spans all of them. The EFI partition and an ext4 /boot go on the
-# first disk only. No swap partition: zram is set up in the image.
+# metadata, spans all of them. The EFI partition and an ext4 /boot are mdraid
+# RAID1 mirrors on every disk, so the machine can still load its kernel when
+# any one disk is gone. Anaconda uses md metadata 1.0 (stored at the end of
+# the partition) for these, so the firmware and GRUB see each copy as a plain
+# FAT or ext4 partition. No swap partition: zram is set up in the image.
 %include /tmp/part.ks
 
 %pre --log=/tmp/part.log
@@ -49,18 +52,26 @@ raid=
   echo "ignoredisk --only-use=$(echo $disks | tr ' ' ,)"
   echo "zerombr"
   echo "clearpart --all --initlabel --disklabel=gpt"
-  if [ -d /sys/firmware/efi ]; then
-    echo "part /boot/efi --fstype=efi --size=600 --ondisk=$1"
-  else
-    echo "part biosboot --fstype=biosboot --size=1 --ondisk=$1"
-  fi
-  echo "part /boot --fstype=ext4 --size=1024 --ondisk=$1"
-  n=0 members=
+  # With one disk, plain partitions; with more, a RAID1 mirror of each.
+  # Kickstart names: raid.efi.N and raid.boot.N are mirror members, btrfs.N
+  # the btrfs volume members, N counting the disks from 1.
+  n=0 efi= boot= members=
   for d in $disks; do
     n=$((n + 1))
+    if [ -d /sys/firmware/efi ]; then
+      [ $# -ge 2 ] && echo "part raid.efi.$n --size=600 --ondisk=$d" && efi="$efi raid.efi.$n"
+      [ $# -ge 2 ] || echo "part /boot/efi --fstype=efi --size=600 --ondisk=$d"
+    else
+      # GRUB's core image for BIOS machines: one per disk.
+      echo "part biosboot --fstype=biosboot --size=1 --ondisk=$d"
+    fi
+    [ $# -ge 2 ] && echo "part raid.boot.$n --size=1024 --ondisk=$d" && boot="$boot raid.boot.$n"
+    [ $# -ge 2 ] || echo "part /boot --fstype=ext4 --size=1024 --ondisk=$d"
     echo "part btrfs.$n --size=1 --grow --ondisk=$d"
     members="$members btrfs.$n"
   done
+  [ -n "$efi" ] && echo "raid /boot/efi --level=RAID1 --fstype=efi --device=efi$efi"
+  [ -n "$boot" ] && echo "raid /boot --level=RAID1 --fstype=ext4 --device=boot$boot"
   echo "btrfs / --label=root $raid$members"
 } > /tmp/part.ks
 cat /tmp/part.ks

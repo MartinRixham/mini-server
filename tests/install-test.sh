@@ -154,6 +154,14 @@ profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 
 [ "$profiles" = "Data=RAID1 Metadata=RAID1 " ] || fail "btrfs profiles are '$profiles', expected RAID1 data and metadata"
 echo "root is a RAID1 btrfs volume across both disks"
 
+vm cat /proc/mdstat || true
+for m in /boot /boot/efi; do
+  # The md device shows as type raid1 with a partition on each disk under it.
+  info=$(vm 'src=$(findmnt -no SOURCE '"$m"'); lsblk -dno TYPE "$src"; lsblk -snro TYPE "$src" | grep -cx part' || true)
+  [ "$(echo $info)" = "raid1 2" ] || fail "$m is not a RAID1 mirror on both disks (lsblk: $(echo $info))"
+done
+echo "/boot and /boot/efi are RAID1 mirrors across both disks"
+
 vm bootc status
 booted=$(vm bootc status --format=json | python3 -c \
   'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
