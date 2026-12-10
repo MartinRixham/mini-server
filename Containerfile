@@ -3,7 +3,10 @@ FROM quay.io/almalinuxorg/almalinux-bootc:10
 # "Server with GUI": the same package selection as the AlmaLinux installer
 # option, baked into the image (a bootc install copies the image as-is, so
 # software can't be picked in the installer). Boot to the graphical login.
+# mcelog only supports Intel CPUs: on AMD it fails at every boot and leaves the
+# system 'degraded'. The kernel reports machine checks itself, so drop it.
 RUN dnf -y group install graphical-server-environment && \
+    dnf -y remove mcelog && \
     dnf clean all && \
     systemctl set-default graphical.target
 
