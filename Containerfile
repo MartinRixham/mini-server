@@ -24,8 +24,11 @@ RUN kver=$(ls /usr/lib/modules) && \
 
 # RPMFission (https://github.com/MartinRixham/rpmfission): the repo file and
 # its signing key are in files/etc. Import the key so dnf trusts it without
-# asking. Install packages from it, or from Fedora, here, e.g.:
-# RUN dnf -y install zellij && dnf clean all
-RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission
+# asking.
+# toolbox-terminal starts users' interactive terminals inside a toolbox
+# container (root and SSH shells stay on the host).
+RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
+    dnf -y install zellij toolbox-terminal && \
+    dnf clean all
 
 RUN bootc container lint
