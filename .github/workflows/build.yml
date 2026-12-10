@@ -61,7 +61,7 @@ jobs:
             --security-opt label=type:unconfined_t \
             -v ./output:/output \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
-            -e IMAGE \
+            -e IMAGE="$IMAGE" \
             quay.io/fedora/fedora:45 \
             bash -euxc '
               dnf -y -q install image-builder podman
