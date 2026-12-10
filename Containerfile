@@ -7,6 +7,12 @@ RUN dnf -y group install graphical-server-environment && \
     dnf clean all && \
     systemctl set-default graphical.target
 
+# The GUI group pulls in NetworkManager-config-server, whose 00-server.conf sets
+# no-auto-default=*: a NIC not configured in the installer would stay down.
+# Undo that so any wired NIC comes up with DHCP out of the box.
+RUN printf '[main]\nno-auto-default=\n' \
+      > /usr/lib/NetworkManager/conf.d/50-auto-default.conf
+
 # Add packages and configuration for the server here, e.g.:
 # RUN dnf -y install tmux && dnf clean all
 # COPY files/ /

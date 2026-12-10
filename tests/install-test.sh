@@ -8,6 +8,8 @@
 # with a test-only kickstart (added to the initrd) that %includes the ISO's
 # real kickstart and then adds the answers a person would give: wipe the
 # (virtual) disk, autopartition, lock root with an SSH key, power off.
+# Networking is deliberately left unset: the image must bring the NIC up on
+# its own.
 #
 # Needs: qemu-system-x86_64, qemu-img, KVM, OVMF, xorriso, cpio, ssh.
 # Environment overrides:
