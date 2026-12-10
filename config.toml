@@ -11,7 +11,7 @@
 # bootc-image-builder adds the ostreecontainer line itself; don't add one.
 
 [customizations.installer.kickstart]
-contents = """
+contents = '''
 # Intentionally left free of user settings: set them in the installer.
 # These only pre-fill the installer screens; they can still be changed there.
 keyboard --vckeymap=gb --xlayouts=gb
@@ -22,15 +22,50 @@ network --device=link --bootproto=dhcp --onboot=yes --activate
 # Anaconda sets the default systemd target itself, overriding the image's
 # graphical.target with multi-user.target after a text install. Keep graphical.
 xconfig --startxonboot
-# Wipe every disk (Anaconda leaves out the install media) and make one btrfs
-# volume across all of them. Autopart also adds the EFI system partition and
-# an ext4 /boot on the first disk. No swap partition: zram is set up in the
-# image. No home subvolume: on bootc /home is a link into /var, which is
-# already on the same volume.
-zerombr
-clearpart --all --initlabel --disklabel=gpt
-autopart --type=btrfs --nohome --noswap
-"""
+# Partitioning is written by the %pre script below, which runs before this
+# line is read: every disk is wiped and one btrfs volume, RAID1 for data and
+# metadata, spans all of them. The EFI partition and an ext4 /boot go on the
+# first disk only. No swap partition: zram is set up in the image.
+%include /tmp/part.ks
+
+%pre --log=/tmp/part.log
+# Whole, fixed, writable disks. Leave out zram, eMMC boot areas and the disk
+# holding the installer (it has an iso9660 filesystem).
+disks=
+for d in $(lsblk -dnro NAME,TYPE,RM,RO | awk '$2 == "disk" && $3 == 0 && $4 == 0 {print $1}'); do
+  case $d in zram*|mmcblk*boot*) continue ;; esac
+  lsblk -nro FSTYPE "/dev/$d" | grep -qx iso9660 && continue
+  disks="$disks $d"
+done
+set -- $disks
+echo "disks for the install:$disks"
+# No usable disk: write nothing, so the installer asks instead.
+: > /tmp/part.ks
+[ $# -ge 1 ] || exit 0
+# RAID1 needs two disks; with one, keep mkfs.btrfs's defaults.
+raid=
+[ $# -ge 2 ] && raid="--data=raid1 --metadata=raid1"
+{
+  echo "ignoredisk --only-use=$(echo $disks | tr ' ' ,)"
+  echo "zerombr"
+  echo "clearpart --all --initlabel --disklabel=gpt"
+  if [ -d /sys/firmware/efi ]; then
+    echo "part /boot/efi --fstype=efi --size=600 --ondisk=$1"
+  else
+    echo "part biosboot --fstype=biosboot --size=1 --ondisk=$1"
+  fi
+  echo "part /boot --fstype=ext4 --size=1024 --ondisk=$1"
+  n=0 members=
+  for d in $disks; do
+    n=$((n + 1))
+    echo "part btrfs.$n --size=1 --grow --ondisk=$d"
+    members="$members btrfs.$n"
+  done
+  echo "btrfs / --label=root $raid$members"
+} > /tmp/part.ks
+cat /tmp/part.ks
+%end
+'''
 
 # Make sure the hub shows the screens needed for a manual install.
 [customizations.installer.modules]

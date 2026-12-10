@@ -149,7 +149,10 @@ fi
 vm btrfs filesystem show /sysroot || true
 devices=$(vm findmnt -no FSTYPE /sysroot || true),$(vm btrfs filesystem show /sysroot | grep -c devid || true)
 [ "$devices" = btrfs,2 ] || fail "root is not one btrfs volume on both disks (fstype,devices: $devices)"
-echo "root is a btrfs volume across both disks"
+vm btrfs filesystem df /sysroot
+profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 == "Metadata" {print $1 "=" $2}' | sort | tr '\n' ' ' || true)
+[ "$profiles" = "Data=RAID1 Metadata=RAID1 " ] || fail "btrfs profiles are '$profiles', expected RAID1 data and metadata"
+echo "root is a RAID1 btrfs volume across both disks"
 
 vm bootc status
 booted=$(vm bootc status --format=json | python3 -c \
