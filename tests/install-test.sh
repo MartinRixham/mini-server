@@ -112,7 +112,11 @@ printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=inf
 } > /dev/ttyS0 2>&1 || true
 %end
 EOF
-# An uncompressed cpio appended to the initrd adds /test.ks to it.
+# An uncompressed cpio appended to the initrd adds /test.ks to it. The kernel
+# only finds an archive that starts on a 4-byte boundary (else "Initramfs
+# unpacking failed: invalid magic"), so first pad the initrd with zeros.
+size=$(stat -c %s "$work/initrd.img")
+truncate -s $(((size + 3) / 4 * 4)) "$work/initrd.img"
 (cd "$work/ks" && echo test.ks | cpio --quiet -o -H newc) >> "$work/initrd.img"
 
 # Two disks, to check the btrfs volume spans every drive.
