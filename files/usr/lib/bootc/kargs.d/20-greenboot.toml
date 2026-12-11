@@ -1,0 +1,5 @@
+# Make a boot that fails before greenboot's health check reboot instead of
+# stopping, so GRUB counts it and falls back to the previous image after 3
+# tries (see the Containerfile): reboot 10s after a kernel panic, and when the
+# initrd fails instead of waiting at its emergency shell.
+kargs = ["panic=10", "rd.emergency=reboot"]

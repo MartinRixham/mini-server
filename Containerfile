@@ -7,6 +7,7 @@ FROM quay.io/fedora/fedora-bootc:45
 # mcelog only supports Intel CPUs: on AMD it fails at every boot and leaves the
 # system 'degraded'. The kernel reports machine checks itself, so drop it.
 RUN dnf -y group install server-product-environment gnome-desktop && \
+    dnf -y install greenboot && \
     dnf -y remove mcelog && \
     dnf clean all && \
     systemctl set-default graphical.target
@@ -21,10 +22,20 @@ RUN dnf -y group install server-product-environment gnome-desktop && \
 # bootupd updates to the others at every boot (see files/usr/libexec/esp-sync).
 # Nightly, bootc-fetch-apply-updates.service also installs firmware updates
 # (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
+#
+# Automatic rollback of a bad update (greenboot, installed above): when bootc
+# stages a new image, greenboot sets a boot counter in GRUB's environment
+# (/boot/grub2/grubenv). GRUB counts down every boot, and the health check
+# (files/usr/lib/greenboot/check/required.d) clears the counter once the
+# server is up; when it fails, greenboot reboots. After 3 failed boots GRUB
+# starts the previous image, and greenboot makes it the default. Boots that
+# never reach the health check also reboot, so they count: a kernel panic or
+# a failed initrd (kargs.d/20-greenboot.toml), and a hang if the machine has a
+# hardware watchdog (system.conf.d/50-watchdog.conf).
 COPY files/ /
 RUN kver=$(ls /usr/lib/modules) && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
-    systemctl enable disk-health.timer esp-sync.service
+    systemctl enable disk-health.timer esp-sync.service greenboot-healthcheck.service
 
 # Verified updates: bootc only accepts a server image signed with the key whose
 # public half is files/etc/pki/containers/mini-server.pub (CI signs every push;
@@ -32,12 +43,12 @@ RUN kver=$(ls /usr/lib/modules) && \
 # bootc refuses to enforce a policy whose default accepts anything, so the
 # default is reject and each transport accepts anything instead: images from
 # anywhere else (toolbox, podman pull) work as before.
-RUN jq '.default = [{"type": "reject"}] |
-      reduce ("docker", "docker-archive", "docker-daemon", "oci", "oci-archive",
-              "containers-storage", "dir", "sif", "tarball") as $t
-        (.; .transports[$t][""] //= [{"type": "insecureAcceptAnything"}]) |
-      .transports.docker["ghcr.io/martinrixham/mini-server"] =
-        [{"type": "sigstoreSigned",
+RUN jq '.default = [{"type": "reject"}] | \
+      reduce ("docker", "docker-archive", "docker-daemon", "oci", "oci-archive", \
+              "containers-storage", "dir", "sif", "tarball") as $t \
+        (.; .transports[$t][""] //= [{"type": "insecureAcceptAnything"}]) | \
+      .transports.docker["ghcr.io/martinrixham/mini-server"] = \
+        [{"type": "sigstoreSigned", \
           "keyPath": "/etc/pki/containers/mini-server.pub"}]' \
       /usr/share/containers/policy.json > /etc/containers/policy.json
 

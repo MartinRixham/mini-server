@@ -301,6 +301,87 @@ grep -qw rootflags=degraded <<<"$(vm cat /proc/cmdline)" ||
 vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is not enabled"
 vm systemctl start disk-health.service || fail "disk-health reports a problem with both disks present"
 echo "degraded boot is set up and disk-health passes"
+
+# greenboot: the health check passed, failed boots reboot, GRUB counts boots.
+vm systemctl is-active --quiet greenboot-healthcheck.service boot-complete.target ||
+  { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true
+    fail "greenboot's health check did not pass"; }
+cmdline=$(vm cat /proc/cmdline)
+for arg in panic=10 rd.emergency=reboot; do
+  grep -qw "$arg" <<<"$cmdline" || fail "$arg is not on the kernel command line: $cmdline"
+done
+vm grep -q boot_counter /boot/grub2/grub.cfg ||
+  { vm ls -l /boot/grub2 || true; fail "GRUB's config (/boot/grub2/grub.cfg) does not count boots"; }
+echo "greenboot's health check passed and GRUB counts boots"
+
+# A broken update: the installed image plus a health check that always
+# fails, built in the VM and switched to as bootc does with an update. It
+# should boot 3 times (greenboot rebooting each time), then GRUB should start
+# the installed image again and greenboot make that the default.
+log "Rolling back a broken update (serial log: $LOG_DIR/boot.log)"
+# copy-to-storage tags the booted image localhost/bootc for podman.
+vm bootc image copy-to-storage
+vm bash -s <<'EOF2' || fail "could not build the broken image"
+set -eu
+dir=$(mktemp -d)
+cat > "$dir/Containerfile" <<'EOF3'
+FROM localhost/bootc
+RUN printf '%s\n' '#!/bin/bash' \
+      'logger -t install-test "broken test image: failing the health check"' 'exit 1' \
+      > /usr/lib/greenboot/check/required.d/99-install-test.sh && \
+    chmod 755 /usr/lib/greenboot/check/required.d/99-install-test.sh
+EOF3
+podman build -q -t localhost/mini-server-broken "$dir"
+EOF2
+vm bootc switch --transport containers-storage localhost/mini-server-broken
+old_boot=$(vm cat /proc/sys/kernel/random/boot_id)
+failed_before=$(grep -ac 'broken test image: failing' "$LOG_DIR/boot.log" || true)
+vm systemctl reboot || true
+# The VM reboots by itself until the rollback: wait for a later boot of the
+# installed image whose health check passed (boot-complete.target comes after
+# greenboot-healthcheck.service, which also makes the rollback permanent).
+# rollback_state: the boot id, booted image, whether boot-complete.target was
+# reached, and greenboot's GRUB variables.
+rollback_state() {
+  vm bash -s <<'EOF2'
+cat /proc/sys/kernel/random/boot_id
+bootc status --format=json |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])'
+systemctl is-active boot-complete.target
+grub2-editenv - list | grep -E '^boot_(counter|success)=' | sort
+EOF2
+}
+deadline=$((SECONDS + 4 * BOOT_TIMEOUT)) last=
+while :; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "no rollback to the installed image within $((4 * BOOT_TIMEOUT))s"
+  kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited during the rollback"
+  sleep 10
+  now=$(rollback_state 2>/dev/null | tr '\n' ' ') || continue
+  [ "$now" != "$last" ] && echo "boot id, image, boot-complete, grubenv: $now"
+  last=$now
+  read -r boot image complete _ <<<"$now"
+  [ "$boot" != "$old_boot" ] && [ "$image" = "$expected_image" ] && [ "$complete" = active ] && break
+done
+# The broken image's health check logs to the journal, which goes to the
+# serial console (see the test kickstart).
+failed=$(grep -ac 'broken test image: failing' "$LOG_DIR/boot.log" || true)
+failed=$((failed - failed_before))
+[ "$failed" -ge 3 ] || fail "the broken image failed its health check $failed times, expected 3"
+echo "the broken image failed its health check $failed times"
+vm bootc status
+vm grub2-editenv - list
+if vm grub2-editenv - list | grep -q '^boot_counter='; then
+  fail "boot_counter is still set after the rollback"
+fi
+# The rollback is permanent: the next boot starts the installed image again.
+shutdown_vm
+log "Booting after the rollback (serial log: $LOG_DIR/boot-rolled-back.log)"
+boot_vm boot-rolled-back "${disk1[@]}" "${disk2[@]}"
+booted=$(vm bootc status --format=json | python3 -c \
+  'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
+[ "$booted" = "$expected_image" ] || fail "after the rollback the machine boots '$booted', not '$expected_image'"
+vm systemctl is-active --quiet boot-complete.target || fail "greenboot's health check failed after the rollback"
+echo "a broken update was rolled back to $expected_image"
 shutdown_vm
 
 # The first disk holds the boot entry the installer made, so without it the

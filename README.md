@@ -1,6 +1,27 @@
 # mini-server
 Mini server config.
 
+## Automatic rollback
+
+Machines install updates and reboot into them every night. If an update
+doesn't boot properly, greenboot puts the previous image back:
+
+- After an update, the health check
+  (`files/usr/lib/greenboot/check/required.d/10-mini-server.sh`) must pass:
+  NetworkManager, sshd and gdm are running. If it fails, greenboot reboots.
+- A kernel panic, a failed initrd or, with a hardware watchdog, a hang also
+  causes a reboot.
+- GRUB counts these boots. After 3 failed boots it starts the previous image,
+  and greenboot makes that the default.
+
+The nightly update keeps running. If the registry still holds the broken
+image, it will probably be installed and rolled back again every night until
+a fixed image is pushed. To see what happened on
+a machine, run `bootc status` and
+`journalctl -b -u greenboot-healthcheck.service`. To add a check, put a
+script in `files/usr/lib/greenboot/check/required.d/` (if it fails, the boot
+counts as failed) or `wanted.d/` (if it fails, the failure is only reported).
+
 ## Signed images
 
 CI signs every image it pushes, and installed machines only accept updates
