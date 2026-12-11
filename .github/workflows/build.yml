@@ -4,8 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Daily rebuild to pick up base image security updates, pushed before
+  # machines update at 4-5 am UTC (see bootc-fetch-apply-updates.timer.d).
   schedule:
-    - cron: "0 4 * * *" # daily rebuild to pick up base image security updates
+    - cron: "30 2 * * *"
   workflow_dispatch:
 
 permissions:
