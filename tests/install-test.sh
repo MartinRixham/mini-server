@@ -257,8 +257,13 @@ echo "EFI system partitions:" $esps
 [ "$(echo "$esps" | wc -l)" = 2 ]
 first=
 for esp in $esps; do
-  dir=$(mktemp -d)
-  mount -t vfat -o ro "$esp" "$dir"
+  # One ESP is already mounted read-write at /boot/efi, and the kernel will
+  # not mount the same vfat device again read-only: use the existing mount.
+  dir=$(findmnt -nfo TARGET --source "$esp" || true)
+  if [ -z "$dir" ]; then
+    dir=$(mktemp -d)
+    mount -t vfat -o ro "$esp" "$dir"
+  fi
   ls "$dir"/EFI/BOOT/BOOTX64.EFI
   if [ -z "$first" ]; then first=$dir; else diff -r "$first" "$dir"; fi
 done
