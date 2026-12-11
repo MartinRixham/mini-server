@@ -133,6 +133,17 @@ printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=inf
   echo '--- end of NetworkManager profiles'
 } > /dev/ttyS0 2>&1 || true
 %end
+
+# Test-only: if the install fails, show why on the serial console. Anaconda's
+# error dialog only quotes the failing command; its output is in these logs.
+%onerror
+{
+  for f in /tmp/program.log /tmp/packaging.log /tmp/anaconda.log /tmp/storage.log; do
+    [ -f "\$f" ] && { echo "--- last 150 lines of \$f"; tail -n 150 "\$f"; }
+  done
+  echo "--- end of installer logs"
+} > /dev/ttyS0 2>&1 || true
+%end
 EOF
 # An uncompressed cpio appended to the initrd adds /test.ks to it. The kernel
 # only finds an archive that starts on a 4-byte boundary (else "Initramfs
