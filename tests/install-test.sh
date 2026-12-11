@@ -32,14 +32,36 @@ work=$(mktemp -d)
 LOG_DIR=${LOG_DIR:-$work}
 mkdir -p "$LOG_DIR"
 qemu_pid=
+stream_pid=
 cleanup() {
   [ -n "$qemu_pid" ] && kill "$qemu_pid" 2>/dev/null || true
+  [ -n "$stream_pid" ] && kill "$stream_pid" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 log() { printf '\n==> %s\n' "$*"; }
+# stream_log FILE PREFIX / stop_stream: echo a VM's serial log to stdout as it
+# is written (the CI log shows the install and boots live), without terminal escape
+# codes, each line prefixed.
+stream_log() {
+  : >> "$1"
+  tail -n +1 -F "$1" 2>/dev/null > >(sed -uE \
+    -e 's/\x1b\[[0-9;?!>=$]*[A-Za-z]//g' \
+    -e 's/\x1bP[^\x1b]*\x1b\\//g; s/\x1bM//g' \
+    -e 's/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g' \
+    -e 's/\x1b[()][A-Z0-9]//g; s/\x1b[=>78c]//g; s/\x1b//g; s/\r//g' \
+    -e "s/^/$2| /") &
+  stream_pid=$!
+}
+stop_stream() {
+  [ -n "$stream_pid" ] || return 0
+  sleep 1 # let tail print the last lines
+  kill "$stream_pid" 2>/dev/null || true
+  stream_pid=
+}
 fail() {
+  stop_stream
   printf '\nFAIL: %s\n' "$*" >&2
   for f in "$LOG_DIR"/*.log; do
     [ -f "$f" ] && { echo "--- last 50 lines of $f"; tail -n 50 "$f"; } >&2
@@ -124,6 +146,7 @@ qemu-img create -q -f qcow2 "$work/disk.qcow2" 40G
 qemu-img create -q -f qcow2 "$work/disk2.qcow2" 20G
 
 log "Installing (serial log: $LOG_DIR/install.log)"
+stream_log "$LOG_DIR/install.log" install
 rc=0
 timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" "${disk1[@]}" "${disk2[@]}" \
   -cdrom "$iso" \
@@ -131,6 +154,7 @@ timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" "${disk1[@]}" 
   -append "${boot_args}inst.ks=file:/test.ks inst.cmdline console=ttyS0" \
   -nic user,model=virtio-net-pci \
   -serial "file:$LOG_DIR/install.log" -no-reboot || rc=$?
+stop_stream
 [ "$rc" = 124 ] && fail "install did not finish within ${INSTALL_TIMEOUT}s"
 [ "$rc" = 0 ] || fail "qemu exited with $rc during install"
 # In cmdline mode a failed install also powers off: tell it apart by
@@ -151,6 +175,7 @@ vm() {
 # boot_vm LOG_NAME QEMU_DISK_ARGS...: boot the installed system, wait for SSH.
 boot_vm() {
   local name=$1; shift
+  stream_log "$LOG_DIR/$name.log" "$name"
   qemu-system-x86_64 "${qemu_common[@]}" "$@" \
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
     -serial "file:$LOG_DIR/$name.log" &
@@ -168,6 +193,7 @@ shutdown_vm() {
   vm systemctl poweroff || true
   wait "$qemu_pid" || true
   qemu_pid=
+  stop_stream
 }
 
 log "Booting the installed disks (serial log: $LOG_DIR/boot.log)"
