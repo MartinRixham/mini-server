@@ -30,11 +30,15 @@ network --device=link --bootproto=dhcp --onboot=yes --activate
 xconfig --startxonboot
 # Partitioning is written by the %pre script below, which runs before this
 # line is read: every disk is wiped and one btrfs volume, RAID1 for data and
-# metadata, spans all of them. The EFI partition and an ext4 /boot are mdraid
-# RAID1 mirrors on every disk, so the machine can still load its kernel when
-# any one disk is gone. Anaconda uses md metadata 1.0 (stored at the end of
-# the partition) for these, so the firmware and GRUB see each copy as a plain
-# FAT or ext4 partition. No swap partition: zram is set up in the image.
+# metadata, spans all of them. An ext4 /boot is an mdraid RAID1 mirror on
+# every disk (md metadata 1.0, stored at the end of the partition, so GRUB
+# sees each copy as a plain ext4 partition), and every disk has its own EFI
+# system partition (ESP), so the machine can still load its kernel when any
+# one disk is gone. The ESPs are not mirrored with md: bootupd only installs
+# to real ESPs (an md member has the wrong partition type), and the firmware
+# writes to an ESP behind md's back. bootupd installs and updates the first
+# disk's ESP (/boot/efi); esp-sync copies it to the others (see %post).
+# No swap partition: zram is set up in the image.
 %include /tmp/part.ks
 
 %pre --log=/tmp/part.log
@@ -58,15 +62,18 @@ raid=
   echo "ignoredisk --only-use=$(echo $disks | tr ' ' ,)"
   echo "zerombr"
   echo "clearpart --all --initlabel --disklabel=gpt"
-  # With one disk, plain partitions; with more, a RAID1 mirror of each.
-  # Kickstart names: raid.efi.N and raid.boot.N are mirror members, btrfs.N
-  # the btrfs volume members, N counting the disks from 1.
-  n=0 efi= boot= members=
+  # With one disk, a plain /boot; with more, a RAID1 mirror.
+  # Kickstart names: raid.boot.N are mirror members, btrfs.N the btrfs volume
+  # members, N counting the disks from 1.
+  n=0 boot= members=
   for d in $disks; do
     n=$((n + 1))
     if [ -d /sys/firmware/efi ]; then
-      [ $# -ge 2 ] && echo "part raid.efi.$n --size=600 --ondisk=$d" && efi="$efi raid.efi.$n"
-      [ $# -ge 2 ] || echo "part /boot/efi --fstype=efi --size=600 --ondisk=$d"
+      # An ESP on every disk. Only the first is /boot/efi; Anaconda needs a
+      # mount point to create the others, and %post takes them out of fstab.
+      esp=/boot/efi
+      [ $n -ge 2 ] && esp=/boot/efi$n
+      echo "part $esp --fstype=efi --size=600 --ondisk=$d"
     else
       # GRUB's core image for BIOS machines: one per disk.
       echo "part biosboot --fstype=biosboot --size=1 --ondisk=$d"
@@ -76,7 +83,6 @@ raid=
     echo "part btrfs.$n --size=1 --grow --ondisk=$d"
     members="$members btrfs.$n"
   done
-  [ -n "$efi" ] && echo "raid /boot/efi --level=RAID1 --fstype=efi --device=efi$efi"
   [ -n "$boot" ] && echo "raid /boot --level=RAID1 --fstype=ext4 --device=boot$boot"
   echo "btrfs / --label=root $raid$members"
 } > /tmp/part.ks
@@ -87,7 +93,19 @@ cat /tmp/part.ks
 # a composefs overlay mounted by the initrd (from root= and rootflags=), so
 # systemd-remount-fs fails applying those options to it and the system
 # starts 'degraded'. bootc's own installer writes no / line; do the same.
-%post
-awk '$2 != "/"' /etc/fstab > /etc/fstab.new && mv /etc/fstab.new /etc/fstab
+# The extra ESPs (/boot/efi2, ...) are not mounted: esp-sync mounts them when
+# it copies /boot/efi to them. /boot/efi itself is on the first disk only, so
+# it is nofail: with that disk gone the system boots without it (bootupd and
+# esp-sync then use the ESP of a disk that is there).
+%post --erroronfail
+set -e
+awk '
+  $2 == "/" || $2 ~ /^\/boot\/efi[0-9]+$/ { next }
+  $2 == "/boot/efi" { $4 = $4 ",nofail,x-systemd.device-timeout=10s" }
+  { print }
+' /etc/fstab > /etc/fstab.new
+mv /etc/fstab.new /etc/fstab
 cat /etc/fstab
+# Copy the ESP that bootupd just installed to the other disks.
+/usr/libexec/esp-sync
 %end

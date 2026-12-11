@@ -14,13 +14,17 @@ RUN dnf -y group install server-product-environment gnome-desktop && \
 # Keep booting when one disk of the RAID1 btrfs root dies (see the installer
 # kickstart in installer/install.ks): rootflags=degraded, plus a dracut module that
 # lets the initrd mount the root degraded once it has waited 30s for missing
-# disks. The /boot and /boot/efi md mirrors are started degraded by mdadm's
-# own last-resort timer. disk-health.timer then reports the missing disk.
+# disks. The /boot md mirror is started degraded by mdadm's own last-resort
+# timer. disk-health.timer then reports the missing disk.
 # The initramfs ships prebuilt in the image, so rebuild it to add the module.
+# Every disk has its own EFI system partition: esp-sync.service copies the one
+# bootupd updates to the others at every boot (see files/usr/libexec/esp-sync).
+# Nightly, bootc-fetch-apply-updates.service also installs firmware updates
+# (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
 COPY files/ /
 RUN kver=$(ls /usr/lib/modules) && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
-    systemctl enable disk-health.timer
+    systemctl enable disk-health.timer esp-sync.service
 
 # RPMFission (https://github.com/MartinRixham/rpmfission): the repo file and
 # its signing key are in files/etc. Import the key so dnf trusts it without

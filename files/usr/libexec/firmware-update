@@ -1,0 +1,32 @@
+#!/bin/bash
+# Nightly firmware update, run by bootc-fetch-apply-updates.service just
+# before the OS update (see its 20-firmware-update.conf drop-in).
+#
+# Installs every firmware update the LVFS offers for this machine's devices.
+# Some devices update at once; UEFI capsules (system firmware) are only
+# staged on the ESP and applied by the firmware at the next boot. bootc
+# reboots when there is an OS update; when there isn't and a staged update
+# needs a reboot, this leaves /run/firmware-update-reboot for the service to
+# reboot afterwards.
+set -uo pipefail
+flag=/run/firmware-update-reboot
+rm -f "$flag"
+
+# Exit code 2: the metadata is already current.
+fwupdmgr refresh; rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
+  echo "could not refresh firmware metadata (exit code $rc)" >&2
+  exit 1
+fi
+
+fwupdmgr update --assume-yes --no-reboot-check --no-unreported-check --no-metadata-check; rc=$?
+case $rc in
+  0) ;;
+  2) echo "no firmware updates"; exit 0 ;;
+  *) echo "firmware update failed (exit code $rc)" >&2; exit 1 ;;
+esac
+
+if fwupdmgr get-devices --json | grep -q '"needs-reboot"'; then
+  echo "a firmware update needs a reboot"
+  touch "$flag"
+fi

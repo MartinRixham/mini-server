@@ -240,12 +240,37 @@ profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 
 echo "root is a RAID1 btrfs volume across both disks"
 
 vm cat /proc/mdstat || true
-for m in /boot /boot/efi; do
-  # The md device shows as type raid1 with a partition on each disk under it.
-  info=$(vm 'src=$(findmnt -no SOURCE '"$m"'); lsblk -dno TYPE "$src"; lsblk -snro TYPE "$src" | grep -cx part' || true)
-  [ "$(echo $info)" = "raid1 2" ] || fail "$m is not a RAID1 mirror on both disks (lsblk: $(echo $info))"
+# The md device shows as type raid1 with a partition on each disk under it.
+info=$(vm 'src=$(findmnt -no SOURCE /boot); lsblk -dno TYPE "$src"; lsblk -snro TYPE "$src" | grep -cx part' || true)
+[ "$(echo $info)" = "raid1 2" ] || fail "/boot is not a RAID1 mirror on both disks (lsblk: $(echo $info))"
+echo "/boot is a RAID1 mirror across both disks"
+
+# An EFI system partition on each disk, kept the same by esp-sync.
+vm cat /etc/fstab
+vm findmnt /boot/efi || fail "/boot/efi is not mounted"
+vm systemctl is-active --quiet esp-sync.service ||
+  { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service did not succeed"; }
+vm bash -s <<'EOF2' || fail "the disks' EFI system partitions are not the same, bootable copies"
+set -eu
+esps=$(lsblk -nrpo NAME,PARTTYPE | awk 'tolower($2) == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1}')
+echo "EFI system partitions:" $esps
+[ "$(echo "$esps" | wc -l)" = 2 ]
+first=
+for esp in $esps; do
+  dir=$(mktemp -d)
+  mount -t vfat -o ro "$esp" "$dir"
+  ls "$dir"/EFI/BOOT/BOOTX64.EFI
+  if [ -z "$first" ]; then first=$dir; else diff -r "$first" "$dir"; fi
 done
-echo "/boot and /boot/efi are RAID1 mirrors across both disks"
+EOF2
+echo "each disk has an EFI system partition with the same contents"
+
+# Firmware updates run with the nightly OS update.
+vm systemctl cat bootc-fetch-apply-updates.service | grep -q firmware-update ||
+  fail "the nightly update does not run firmware-update"
+# Needs the LVFS: a failure here is reported, not fatal (as in the nightly run).
+vm /usr/libexec/firmware-update || echo "warning: firmware-update failed (see above)" >&2
+vm rm -f /run/firmware-update-reboot
 
 vm bootc status
 booted=$(vm bootc status --format=json | python3 -c \
@@ -273,9 +298,11 @@ log "Booting with the first disk removed (serial log: $LOG_DIR/boot-degraded.log
 boot_vm boot-degraded "${disk2[@]}"
 vm findmnt /sysroot || fail "root is not mounted"
 vm cat /proc/mdstat || true
-for m in /boot /boot/efi; do
-  vm findmnt "$m" || fail "$m is not mounted with a disk missing"
-done
+# /boot/efi is the first disk's ESP, so it is not there: the system boots
+# from the second disk's copy.
+vm findmnt /boot || fail "/boot is not mounted with a disk missing"
+vm systemctl is-active --quiet esp-sync.service ||
+  { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service failed with a disk missing"; }
 if vm systemctl start disk-health.service; then
   fail "disk-health passed with a disk missing"
 fi

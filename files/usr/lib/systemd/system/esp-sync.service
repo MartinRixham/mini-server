@@ -1,0 +1,13 @@
+[Unit]
+Description=Copy the EFI system partition to every disk of the root volume
+Documentation=file:///usr/libexec/esp-sync
+# After bootupd has updated the bootloader on /boot/efi.
+After=local-fs.target bootloader-update.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/esp-sync
+
+[Install]
+WantedBy=multi-user.target

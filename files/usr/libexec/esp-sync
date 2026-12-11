@@ -1,0 +1,66 @@
+#!/bin/bash
+# Make the EFI system partition (ESP) of every disk of the btrfs root the
+# same, so the firmware can boot from any one of them.
+#
+# bootupd installs and updates the bootloader on one ESP only: the one
+# mounted at /boot/efi (on the first disk, see installer/install.ks) or,
+# when that disk is gone, the one on the disk btrfs reports for /sysroot.
+# Copy that ESP to the others. Runs at every boot after
+# bootloader-update.service (esp-sync.service), and from the installer's
+# %post. Fails, saying why, when a disk of the root has no ESP.
+set -euo pipefail
+
+ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
+
+# The ESP partition on disk $1, if it has one.
+esp_on() {
+  lsblk -nrpo NAME,PARTTYPE "$1" | awk -v t="$ESP_TYPE" 'tolower($2) == t {print $1; exit}'
+}
+
+mounts=()
+cleanup() {
+  local m
+  for m in "${mounts[@]}"; do
+    umount "$m" && rmdir "$m" || true
+  done
+}
+trap cleanup EXIT
+
+# The disks of the root volume: those with a partition carrying its UUID.
+root_dev=$(findmnt -nvfo SOURCE /sysroot)
+root_uuid=$(lsblk -ndo UUID "$root_dev")
+mapfile -t disks < <(lsblk -nrpo PKNAME,UUID | awk -v u="$root_uuid" '$2 == u {print $1}' | sort -u)
+
+# The ESP bootupd maintains.
+if mountpoint -q /boot/efi; then
+  src_dev=$(findmnt -nvfo SOURCE /boot/efi)
+  src=/boot/efi
+else
+  src_dev=$(esp_on "$(lsblk -ndpo PKNAME "$root_dev")")
+  [ -n "$src_dev" ] || { echo "no ESP on the disk of $root_dev" >&2; exit 1; }
+  src=$(mktemp -d /run/esp-sync.XXXXXX)
+  mount -t vfat -o ro "$src_dev" "$src"
+  mounts+=("$src")
+fi
+# Never copy a broken or empty ESP over working ones.
+compgen -G "$src/EFI/BOOT/BOOT*.EFI" >/dev/null ||
+  { echo "$src_dev has no EFI/BOOT/BOOT*.EFI, not copying it" >&2; exit 1; }
+
+status=0
+for disk in "${disks[@]}"; do
+  esp=$(esp_on "$disk")
+  if [ -z "$esp" ]; then
+    echo "disk $disk of the root volume has no ESP: it cannot boot the system" >&2
+    status=1
+    continue
+  fi
+  [ "$esp" = "$src_dev" ] && continue
+  dst=$(mktemp -d /run/esp-sync.XXXXXX)
+  mount -t vfat "$esp" "$dst"
+  mounts+=("$dst")
+  # FAT keeps times to 2 seconds; compare contents, not times.
+  rsync -rc --delete "$src/" "$dst/"
+  sync -f "$dst"
+  echo "copied $src_dev to $esp"
+done
+exit $status
