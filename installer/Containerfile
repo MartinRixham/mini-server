@@ -82,6 +82,14 @@ RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/p
       printf '[Unit]\nConditionUser=\n' > "/etc/systemd/user/$u.d/allowroot.conf"; \
     done
 
+# Anaconda mounts the target under /mnt/sysimage and /mnt/sysroot, and runs
+# `systemd-tmpfiles --root=/mnt/sysroot`. In a bootc image /mnt is a symlink
+# to var/mnt: tmpfiles resolves the root to /var/mnt/sysroot but not the
+# paths it labels, so it refuses to label them ("Path '/mnt/sysroot/var/home'
+# is not under root '/var/mnt/sysroot', refusing SELinux label fix") and the
+# install fails with exit code 73. A real /mnt, as in Fedora's own installer.
+RUN rm /mnt && mkdir /mnt
+
 # Installer initramfs: Anaconda's dracut module, plus the kickstart.
 RUN mkdir -p "$(realpath /root)" && \
     kver=$(ls /usr/lib/modules) && \
