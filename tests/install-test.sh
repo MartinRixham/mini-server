@@ -141,6 +141,18 @@ printf '[Journal]\nForwardToConsole=yes\nTTYPath=/dev/ttyS0\nMaxLevelConsole=inf
   for f in /tmp/program.log /tmp/packaging.log /tmp/anaconda.log /tmp/storage.log; do
     [ -f "\$f" ] && { echo "--- last 150 lines of \$f"; tail -n 150 "\$f"; }
   done
+  # Anaconda quotes a failing command's output, but systemd tools may log to
+  # the journal instead: show that, and rerun a failed systemd-tmpfiles with
+  # its debug log on the console.
+  echo "--- journal: tmpfiles and errors"
+  journalctl -b --no-pager -o short-monotonic | grep -aiE 'tmpfiles|error|fail' | tail -n 80
+  cmd=\$(grep -aoE "systemd-tmpfiles [^']*" /tmp/anaconda.log /tmp/packaging.log 2>/dev/null | tail -n 1 | cut -d: -f2-)
+  if [ -n "\$cmd" ]; then
+    echo "--- rerun: \$cmd"
+    findmnt -R /mnt/sysroot || true
+    SYSTEMD_LOG_LEVEL=debug SYSTEMD_LOG_TARGET=console \$cmd 2>&1 | tail -n 80
+    echo "exit code: \${PIPESTATUS[0]}"
+  fi
   echo "--- end of installer logs"
 } > /dev/ttyS0 2>&1 || true
 %end
