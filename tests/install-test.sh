@@ -282,6 +282,12 @@ booted=$(vm bootc status --format=json | python3 -c \
   'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
 [ "$booted" = "$expected_image" ] || fail "bootc tracks '$booted', expected '$expected_image'"
 echo "bootc tracks $booted"
+sig=$(vm bootc status --format=json | python3 -c \
+  'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"].get("signature"))')
+[ "$sig" = containerPolicy ] || fail "bootc does not verify updates (signature: $sig)"
+vm podman image trust show | grep -F "${expected_image%:*}" | grep -q sigstore ||
+  fail "the container policy does not require a signature for ${expected_image%:*}"
+echo "bootc only accepts signed updates"
 
 if [ "$CHECK_GUI" = 1 ]; then
   target=$(vm systemctl get-default)

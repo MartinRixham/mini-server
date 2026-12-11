@@ -26,6 +26,21 @@ RUN kver=$(ls /usr/lib/modules) && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
     systemctl enable disk-health.timer esp-sync.service
 
+# Verified updates: bootc only accepts a server image signed with the key whose
+# public half is files/etc/pki/containers/mini-server.pub (CI signs every push;
+# the installer has bootc enforce this policy, see installer/install.ks).
+# bootc refuses to enforce a policy whose default accepts anything, so the
+# default is reject and each transport accepts anything instead: images from
+# anywhere else (toolbox, podman pull) work as before.
+RUN jq '.default = [{"type": "reject"}] |
+      reduce ("docker", "docker-archive", "docker-daemon", "oci", "oci-archive",
+              "containers-storage", "dir", "sif", "tarball") as $t
+        (.; .transports[$t][""] //= [{"type": "insecureAcceptAnything"}]) |
+      .transports.docker["ghcr.io/martinrixham/mini-server"] =
+        [{"type": "sigstoreSigned",
+          "keyPath": "/etc/pki/containers/mini-server.pub"}]' \
+      /usr/share/containers/policy.json > /etc/containers/policy.json
+
 # RPMFission (https://github.com/MartinRixham/rpmfission): the repo file and
 # its signing key are in files/etc. Import the key so dnf trusts it without
 # asking.

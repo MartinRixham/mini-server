@@ -10,11 +10,12 @@
 
 # Install the server image from the copy embedded in the ISO (no network
 # needed), then make the installed system track it in the registry, so
-# `bootc upgrade` pulls updates from there.
+# `bootc upgrade` pulls updates from there, and only accepts signed ones
+# (--enforce-container-sigpolicy: see the policy in the Containerfile).
 ostreecontainer --url=@PAYLOAD_REF@ --transport=containers-storage --no-signature-verification
 %post --erroronfail
 set -e
-bootc switch --mutate-in-place --transport registry @PAYLOAD_REF@
+bootc switch --mutate-in-place --transport registry --enforce-container-sigpolicy @PAYLOAD_REF@
 %end
 
 

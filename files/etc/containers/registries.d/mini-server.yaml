@@ -1,0 +1,7 @@
+# Signatures for the server image are stored in the registry next to it, as
+# sigstore attachments: CI writes them there when it pushes (see
+# .github/workflows/build.yml) and bootc reads them from there when it
+# updates (see /etc/containers/policy.json, made in the Containerfile).
+docker:
+  ghcr.io/martinrixham/mini-server:
+    use-sigstore-attachments: true

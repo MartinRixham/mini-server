@@ -122,12 +122,46 @@ jobs:
           sudo chmod 666 /dev/kvm
           tests/install-test.sh output/bootiso/install.iso "$IMAGE:latest"
 
-      - name: Push image
+      # Sign the image as it is pushed: machines only accept a server image
+      # signed with this key (see the policy in the Containerfile). The
+      # signature goes to the registry as a sigstore attachment, which needs
+      # the same registries.d config as the machines.
+      # Secrets: SIGNING_KEY (sigstore private key, from
+      # `skopeo generate-sigstore-key`) and SIGNING_KEY_PASSPHRASE.
+      - name: Push and sign image
+        if: github.event_name != 'pull_request'
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEY_PASSPHRASE: ${{ secrets.SIGNING_KEY_PASSPHRASE }}
+        run: |
+          [ -n "$SIGNING_KEY" ] || { echo "the SIGNING_KEY secret is not set" >&2; exit 1; }
+          sudo install -D -m 644 files/etc/containers/registries.d/mini-server.yaml \
+            /etc/containers/registries.d/mini-server.yaml
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$keys/key"
+          printf '%s' "$SIGNING_KEY_PASSPHRASE" > "$keys/passphrase"
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for tag in latest "${{ github.sha }}"; do
+            sudo podman push \
+              --sign-by-sigstore-private-key "$keys/key" \
+              --sign-passphrase-file "$keys/passphrase" \
+              "$IMAGE:$tag"
+          done
+
+      # Pull the pushed image back with only the machines' rule in force, so a
+      # missing or bad signature fails the build. The layers are already
+      # here: this only fetches the manifest and signatures.
+      - name: Verify signature
         if: github.event_name != 'pull_request'
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
-          sudo podman push "$IMAGE:latest"
-          sudo podman push "$IMAGE:${{ github.sha }}"
+          policy=$(mktemp)
+          jq -n --arg image "$IMAGE" --arg key "$PWD/files/etc/pki/containers/mini-server.pub" '{
+            default: [{type: "reject"}],
+            transports: {docker: {($image): [{
+              type: "sigstoreSigned",
+              keyPath: $key}]}}}' > "$policy"
+          sudo podman pull --signature-policy "$policy" "$IMAGE:latest"
 
       - name: Upload ISO
         if: github.event_name != 'pull_request'
