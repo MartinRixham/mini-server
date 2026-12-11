@@ -37,9 +37,31 @@ jobs:
             --pull=newer \
             --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}" \
             --label org.opencontainers.image.revision="${{ github.sha }}" \
-            -t "$IMAGE:latest" \
-            -t "$IMAGE:${{ github.sha }}" \
+            -t localhost/mini-server-unchunked:latest \
             -f Containerfile .
+
+      # Split the image into many small layers, grouped by package, instead of
+      # one ~1 GB layer per RUN. The installer unpacks each layer into a
+      # temporary file in RAM, so a huge layer makes the install run out of
+      # space; and machines updating download only the layers that changed.
+      # rpm-ostree from the image itself does the rechunking.
+      - name: Rechunk image
+        run: |
+          sudo podman run --rm --privileged \
+            -v /var/lib/containers:/var/lib/containers \
+            --entrypoint /usr/bin/rpm-ostree \
+            localhost/mini-server-unchunked:latest \
+            compose build-chunked-oci \
+              --bootc \
+              --format-version=1 \
+              --from=localhost/mini-server-unchunked:latest \
+              --output="containers-storage:$IMAGE:latest"
+          sudo podman tag "$IMAGE:latest" "$IMAGE:${{ github.sha }}"
+          sudo podman rmi localhost/mini-server-unchunked:latest
+          # The layers and labels of the result, for the log.
+          sudo podman image inspect "$IMAGE:latest" --format '{{len .RootFS.Layers}} layers'
+          sudo podman image inspect "$IMAGE:latest" --format '{{json .Labels}}'
+          sudo podman image tree "$IMAGE:latest" | head -n 100
 
       # The installer ISO's own system: Anaconda in a bootable container, with
       # the kickstart, made for this image (see installer/Containerfile).

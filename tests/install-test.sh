@@ -133,6 +133,14 @@ timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" "${disk1[@]}" 
   -serial "file:$LOG_DIR/install.log" -no-reboot || rc=$?
 [ "$rc" = 124 ] && fail "install did not finish within ${INSTALL_TIMEOUT}s"
 [ "$rc" = 0 ] || fail "qemu exited with $rc during install"
+# In cmdline mode a failed install also powers off: tell it apart by
+# Anaconda's error report.
+if grep -aq 'The installer will now terminate' "$LOG_DIR/install.log"; then
+  echo "--- Anaconda's error:" >&2
+  sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$LOG_DIR/install.log" |
+    grep -a -B2 -A6 'The exact error message is' >&2 || true
+  fail "the install failed (see above and $LOG_DIR/install.log)"
+fi
 
 port=2222
 vm() {
