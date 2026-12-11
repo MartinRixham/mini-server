@@ -319,8 +319,31 @@ echo "greenboot's health check passed and GRUB counts boots"
 # should boot 3 times (greenboot rebooting each time), then GRUB should start
 # the installed image again and greenboot make that the default.
 log "Rolling back a broken update (serial log: $LOG_DIR/boot.log)"
-# copy-to-storage tags the booted image localhost/bootc for podman.
-vm bootc image copy-to-storage
+# copy-to-storage tags the booted image localhost/bootc for podman. By default
+# it looks the image up under the name bootc tracks (the registry), but the
+# installer pulled it from the ISO's containers-storage, so bootc's store has
+# it under that name: pass the name from the store.
+vm bootc image list --type host || true
+source_image=$(vm bootc image list --type host --format json | python3 -c '
+import json, sys
+entries = json.load(sys.stdin)
+for e in entries if isinstance(entries, list) else [entries]:
+    name = e.get("image") or e.get("name") if isinstance(e, dict) else e
+    if isinstance(name, dict):
+        name = name.get("image")
+    if not name:
+        continue
+    for prefix, repl in (("ostree-unverified-image:", ""), ("ostree-image-signed:", ""),
+                         ("ostree-unverified-registry:", "registry:")):
+        if name.startswith(prefix):
+            name = repl + name[len(prefix):]
+    print(name)
+    break
+') || true
+[ -n "$source_image" ] || fail "no host image in bootc's store (see 'bootc image list' above)"
+echo "copying $source_image from bootc's store"
+vm bootc image copy-to-storage --source "$source_image" ||
+  fail "could not copy the installed image ($source_image) to containers-storage"
 vm bash -s <<'EOF2' || fail "could not build the broken image"
 set -eu
 dir=$(mktemp -d)
