@@ -174,7 +174,7 @@ if grep -aq 'The installer will now terminate' "$LOG_DIR/install.log"; then
   echo "--- Anaconda's error:" >&2
   sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$LOG_DIR/install.log" |
     grep -a -B2 -A6 'The exact error message is' >&2 || true
-  fail "the install failed (see above and $LOG_DIR/install.log)"
+  fail "the install failed (see above)"
 fi
 
 port=2222

@@ -120,15 +120,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso cpio
           sudo chmod 666 /dev/kvm
-          LOG_DIR=test-logs tests/install-test.sh output/bootiso/install.iso "$IMAGE:latest"
-
-      - name: Upload test logs
-        if: failure() && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: install-test-logs
-          path: test-logs/
-          if-no-files-found: ignore
+          tests/install-test.sh output/bootiso/install.iso "$IMAGE:latest"
 
       - name: Push image
         if: github.event_name != 'pull_request'
