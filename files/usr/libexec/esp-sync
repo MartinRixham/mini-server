@@ -4,10 +4,11 @@
 #
 # bootupd installs and updates the bootloader on one ESP only: the one
 # mounted at /boot/efi (on the first disk, see installer/install.ks) or,
-# when that disk is gone, the one on the disk btrfs reports for /sysroot.
-# Copy that ESP to the others. Runs at every boot after
-# bootloader-update.service (esp-sync.service), and from the installer's
-# %post. Fails, saying why, when a disk of the root has no ESP.
+# when that disk is gone, the one on the disk btrfs reports for /sysroot,
+# which this then mounts at /boot/efi. Copy that ESP to the others,
+# greenboot's boot counter (EFI/fedora/grubenv) included. Runs at every boot
+# after bootloader-update.service (esp-sync.service), and from the
+# installer's %post. Fails, saying why, when a disk of the root has no ESP.
 set -euo pipefail
 
 ESP_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
@@ -36,11 +37,15 @@ if mountpoint -q /boot/efi; then
   src_dev=$(findmnt -nvfo SOURCE /boot/efi)
   src=/boot/efi
 else
+  # The first disk is gone. Mount the ESP of a disk that is there at
+  # /boot/efi (and leave it mounted): it holds greenboot's boot counter
+  # (EFI/fedora/grubenv, which /boot/grub2/grubenv links to) that GRUB uses
+  # when the firmware starts it from that disk, and bootupd then updates it.
   src_dev=$(esp_on "$(lsblk -ndpo PKNAME "$root_dev")")
   [ -n "$src_dev" ] || { echo "no ESP on the disk of $root_dev" >&2; exit 1; }
-  src=$(mktemp -d /run/esp-sync.XXXXXX)
-  mount -t vfat -o ro "$src_dev" "$src"
-  mounts+=("$src")
+  src=/boot/efi
+  mount -t vfat -o umask=077,shortname=winnt "$src_dev" "$src"
+  echo "mounted $src_dev at /boot/efi in place of the missing first disk's ESP"
 fi
 # Never copy a broken or empty ESP over working ones.
 compgen -G "$src/EFI/BOOT/BOOT*.EFI" >/dev/null ||

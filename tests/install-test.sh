@@ -265,7 +265,9 @@ for esp in $esps; do
     mount -t vfat -o ro "$esp" "$dir"
   fi
   ls "$dir"/EFI/BOOT/BOOTX64.EFI
-  if [ -z "$first" ]; then first=$dir; else diff -r "$first" "$dir"; fi
+  # grubenv (greenboot's boot counter) is copied at boot, then changed on the
+  # first disk only once the health check passes.
+  if [ -z "$first" ]; then first=$dir; else diff -r -x grubenv "$first" "$dir"; fi
 done
 EOF2
 echo "each disk has an EFI system partition with the same contents"
@@ -312,7 +314,20 @@ for arg in panic=10 rd.emergency=reboot; do
 done
 vm grep -q boot_counter /boot/grub2/grub.cfg ||
   { vm ls -l /boot/grub2 || true; fail "GRUB's config (/boot/grub2/grub.cfg) does not count boots"; }
-echo "greenboot's health check passed and GRUB counts boots"
+# GRUB can't write to the md /boot: the counter is on the ESP, and
+# /boot/grub2/grubenv links to it for grub2-editenv and greenboot.
+vm grep -q 'EFI/fedora/grubenv' /boot/grub2/grub.cfg ||
+  fail "GRUB's config does not keep greenboot's counter on the ESP"
+vm ls -l /boot/grub2/grubenv /boot/efi/EFI/fedora/grubenv || true
+target=$(vm readlink -f /boot/grub2/grubenv || true)
+[ "$target" = /boot/efi/EFI/fedora/grubenv ] ||
+  fail "/boot/grub2/grubenv does not link to the ESP's grubenv (it resolves to '$target')"
+vm grub2-editenv - list || fail "grub2-editenv cannot read GRUB's environment"
+esp_uuid=$(vm 'lsblk -no UUID "$(findmnt -nvfo SOURCE /boot/efi)"' || true)
+vm cat /boot/grub2/greenboot-esp.cfg || true
+[ "$(vm cat /boot/grub2/greenboot-esp.cfg || true)" = "set greenboot_esp_uuid=$esp_uuid" ] ||
+  fail "/boot/grub2/greenboot-esp.cfg does not name the ESP at /boot/efi ($esp_uuid)"
+echo "greenboot's health check passed and GRUB counts boots on the ESP"
 
 # A broken update: the installed image plus a health check that always
 # fails, built in the VM and switched to as bootc does with an update. It
@@ -391,6 +406,9 @@ failed=$(grep -ac 'broken test image: failing' "$LOG_DIR/boot.log" || true)
 failed=$((failed - failed_before))
 [ "$failed" -ge 3 ] || fail "the broken image failed its health check $failed times, expected 3"
 echo "the broken image failed its health check $failed times"
+if grep -aq 'diskfilter writes are not supported' "$LOG_DIR/boot.log"; then
+  fail "GRUB tried to write to the md /boot (diskfilter writes are not supported)"
+fi
 vm bootc status
 vm grub2-editenv - list
 if vm grub2-editenv - list | grep -q '^boot_counter='; then
@@ -413,11 +431,16 @@ log "Booting with the first disk removed (serial log: $LOG_DIR/boot-degraded.log
 boot_vm boot-degraded "${disk2[@]}"
 vm findmnt /sysroot || fail "root is not mounted"
 vm cat /proc/mdstat || true
-# /boot/efi is the first disk's ESP, so it is not there: the system boots
-# from the second disk's copy.
 vm findmnt /boot || fail "/boot is not mounted with a disk missing"
 vm systemctl is-active --quiet esp-sync.service ||
   { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service failed with a disk missing"; }
+# /boot/efi is the first disk's ESP, so fstab can't mount it: esp-sync mounts
+# the second disk's, which the firmware booted from and GRUB counted boots on.
+vm findmnt /boot/efi || fail "/boot/efi is not mounted with the first disk missing"
+vm grub2-editenv - list || fail "grub2-editenv cannot read GRUB's environment with a disk missing"
+vm systemctl is-active --quiet boot-complete.target ||
+  { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true
+    fail "greenboot's health check did not pass with a disk missing"; }
 if vm systemctl start disk-health.service; then
   fail "disk-health passed with a disk missing"
 fi

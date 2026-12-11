@@ -24,10 +24,13 @@ RUN dnf -y group install server-product-environment gnome-desktop && \
 # (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
 #
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
-# stages a new image, greenboot sets a boot counter in GRUB's environment
-# (/boot/grub2/grubenv). GRUB counts down every boot, and the health check
-# (files/usr/lib/greenboot/check/required.d) clears the counter once the
-# server is up; when it fails, greenboot reboots. After 3 failed boots GRUB
+# stages a new image, greenboot sets a boot counter in GRUB's environment.
+# GRUB can't write to the md /boot, so that is kept on the ESP instead
+# (EFI/fedora/grubenv; files/ replaces greenboot's GRUB snippet with
+# usr/lib/bootupd/grub2-static/configs.d/08_greenboot.cfg, and the installer
+# links /boot/grub2/grubenv to it). GRUB counts down every boot, and the
+# health check (files/usr/lib/greenboot/check/required.d) clears the counter
+# once the server is up; when it fails, greenboot reboots. After 3 failed boots GRUB
 # starts the previous image, and greenboot makes it the default. Boots that
 # never reach the health check also reboot, so they count: a kernel panic or
 # a failed initrd (kargs.d/20-greenboot.toml), and a hang if the machine has a

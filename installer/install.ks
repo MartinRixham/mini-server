@@ -96,8 +96,8 @@ cat /tmp/part.ks
 # starts 'degraded'. bootc's own installer writes no / line; do the same.
 # The extra ESPs (/boot/efi2, ...) are not mounted: esp-sync mounts them when
 # it copies /boot/efi to them. /boot/efi itself is on the first disk only, so
-# it is nofail: with that disk gone the system boots without it (bootupd and
-# esp-sync then use the ESP of a disk that is there).
+# it is nofail: with that disk gone the system boots without it, and esp-sync
+# mounts the ESP of a disk that is there at /boot/efi instead.
 %post --erroronfail
 set -e
 awk '
@@ -107,6 +107,26 @@ awk '
 ' /etc/fstab > /etc/fstab.new
 mv /etc/fstab.new /etc/fstab
 cat /etc/fstab
+# GRUB's environment, which holds greenboot's boot counter, goes on the ESP:
+# GRUB cannot write to /boot, an md mirror (see
+# /usr/lib/bootupd/grub2-static/configs.d/08_greenboot.cfg in the image).
+# /boot/grub2/grubenv links to it, so grub2-editenv (and greenboot) use it
+# too. BIOS machines have no ESP: they keep it in /boot, without counting.
+if mountpoint -q /boot/efi; then
+  env=/boot/efi/EFI/fedora/grubenv
+  if [ -f /boot/grub2/grubenv ] && [ ! -L /boot/grub2/grubenv ]; then
+    cp /boot/grub2/grubenv "$env"
+  else
+    grub2-editenv "$env" create
+  fi
+  ln -sfn ../efi/EFI/fedora/grubenv /boot/grub2/grubenv
+  # Tell GRUB which ESP that is (/boot/efi, on the first disk).
+  uuid=$(lsblk -no UUID "$(findmnt -nvfo SOURCE /boot/efi)")
+  [ -n "$uuid" ]
+  printf 'set greenboot_esp_uuid=%s\n' "$uuid" > /boot/grub2/greenboot-esp.cfg
+  ls -l /boot/grub2/grubenv "$env"
+  cat /boot/grub2/greenboot-esp.cfg
+fi
 # Copy the ESP that bootupd just installed to the other disks.
 /usr/libexec/esp-sync
 %end

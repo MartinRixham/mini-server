@@ -12,7 +12,11 @@ doesn't boot properly, greenboot puts the previous image back:
 - A kernel panic, a failed initrd or, with a hardware watchdog, a hang also
   causes a reboot.
 - GRUB counts these boots. After 3 failed boots it starts the previous image,
-  and greenboot makes that the default.
+  and greenboot makes that the default. GRUB can't write to the mirrored
+  `/boot`, so it keeps the count on the EFI system partition
+  (`EFI/fedora/grubenv`, linked from `/boot/grub2/grubenv`). This means only
+  UEFI machines get automatic rollback, and only those installed with this
+  setup, because the installer creates the counter file.
 
 The nightly update keeps running. If the registry still holds the broken
 image, it will probably be installed and rolled back again every night until
