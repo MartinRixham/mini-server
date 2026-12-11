@@ -50,6 +50,10 @@ RUN sed -i "s|@PAYLOAD_REF@|$PAYLOAD_REF|g" /usr/share/mini-server/install.ks &&
     ! grep -n @PAYLOAD_REF@ /usr/share/mini-server/install.ks
 
 # The ISO: its volume label (which inst.stage2 finds it by) and boot menu.
+# enforcing=0: the live root image-builder makes from this image has no
+# SELinux labels, so with SELinux enforcing systemd can't start
+# ("Failed to allocate manager object: Permission denied"). image-builder's own
+# default entry sets it too. The installed system is labelled and enforcing.
 RUN mkdir -p /usr/lib/image-builder/bootc && \
     printf '%s\n' \
       'label: "mini-server-installer"' \
@@ -57,7 +61,7 @@ RUN mkdir -p /usr/lib/image-builder/bootc && \
       '  timeout: 5' \
       '  entries:' \
       '    - name: "Install mini-server"' \
-      '      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=mini-server-installer inst.ks=file:/usr/share/mini-server/install.ks quiet"' \
+      '      linux: "/images/pxeboot/vmlinuz inst.stage2=hd:LABEL=mini-server-installer inst.ks=file:/usr/share/mini-server/install.ks enforcing=0 quiet"' \
       '      initrd: "/images/pxeboot/initrd.img"' \
       > /usr/lib/image-builder/bootc/iso.yaml
 

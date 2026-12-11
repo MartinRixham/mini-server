@@ -65,8 +65,16 @@ xorriso -osirrox on -indev "$iso" \
   -extract /images/pxeboot/initrd.img "$work/initrd.img" \
   -extract /EFI/BOOT/grub.cfg "$work/grub.cfg" 2>/dev/null
 chmod u+w "$work/initrd.img"
-stage2=$(grep -om1 'inst\.stage2=[^ ]*' "$work/grub.cfg") || fail "no inst.stage2 in grub.cfg"
-iso_ks=$(grep -om1 'inst\.ks=[^ ]*' "$work/grub.cfg") || fail "no inst.ks in grub.cfg"
+# The kernel arguments of the ISO's install entry (the one with inst.stage2).
+iso_args=$(grep -m1 -E '^[[:space:]]*linux(efi)?[[:space:]].*inst\.stage2=' "$work/grub.cfg" |
+  awk '{$1 = $2 = ""; print}') || true
+[ -n "$iso_args" ] || fail "no inst.stage2 boot entry in grub.cfg"
+iso_ks=$(grep -om1 'inst\.ks=[^ ]*' <<<"$iso_args") || fail "no inst.ks in the install entry"
+# Boot with the entry's own arguments (inst.stage2, enforcing=0, ...), but the
+# test kickstart instead of the ISO's, and the console on serial.
+boot_args=$(for a in $iso_args; do
+  case $a in inst.ks=* | quiet | rhgb) ;; *) printf '%s ' "$a" ;; esac
+done)
 # The test kickstart %includes the ISO's: inst.ks=file:PATH is a file in the
 # installer system, hd:LABEL:PATH one on the ISO (mounted at
 # /run/install/repo).
@@ -74,7 +82,7 @@ case $iso_ks in
   inst.ks=file:*) iso_ks_include=${iso_ks#inst.ks=file:} ;;
   *) iso_ks_include=/run/install/repo${iso_ks##*:} ;;
 esac
-echo "$stage2"
+echo "install entry: $iso_args"
 echo "$iso_ks (included from the test kickstart as $iso_ks_include)"
 
 ssh-keygen -q -t ed25519 -N '' -f "$work/id"
@@ -116,7 +124,7 @@ rc=0
 timeout "$INSTALL_TIMEOUT" qemu-system-x86_64 "${qemu_common[@]}" "${disk1[@]}" "${disk2[@]}" \
   -cdrom "$iso" \
   -kernel "$work/vmlinuz" -initrd "$work/initrd.img" \
-  -append "$stage2 inst.ks=file:/test.ks inst.cmdline console=ttyS0" \
+  -append "${boot_args}inst.ks=file:/test.ks inst.cmdline console=ttyS0" \
   -nic user,model=virtio-net-pci \
   -serial "file:$LOG_DIR/install.log" -no-reboot || rc=$?
 [ "$rc" = 124 ] && fail "install did not finish within ${INSTALL_TIMEOUT}s"
