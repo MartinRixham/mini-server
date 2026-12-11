@@ -43,6 +43,17 @@ RUN dnf -y install \
 # BIOS machines as well as UEFI.
 RUN mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
 
+# Anaconda reads its product name and release state from /.buildstamp, which
+# lorax normally writes. Without it Anaconda calls itself "anaconda bluesky"
+# and warns that it is pre-release software.
+RUN printf '%s\n' \
+      '[Main]' \
+      'Product=mini-server' \
+      'Version=45' \
+      'IsFinal=True' \
+      'BugURL=https://github.com/MartinRixham/mini-server/issues' \
+      > /.buildstamp
+
 # The kickstart. inst.ks=file: reads it from the initramfs (added below); it is
 # also in the installer's root, where the install test %includes it.
 COPY install.ks /usr/share/mini-server/install.ks
