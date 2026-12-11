@@ -57,9 +57,14 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           mkdir -p output
+          # osbuild's store must be on a real filesystem: on the container's
+          # overlayfs root, copying the payload image into the ISO's
+          # containers-storage fails ("'overlay' is not supported over overlayfs").
+          sudo mkdir -p /mnt/image-builder
           sudo podman run --rm --privileged \
             --security-opt label=type:unconfined_t \
             -v ./output:/output \
+            -v /mnt/image-builder:/var/cache/image-builder \
             -v /var/lib/containers/storage:/var/lib/containers/storage \
             -e IMAGE="$IMAGE" \
             quay.io/fedora/fedora:45 \
