@@ -10,6 +10,8 @@ FROM quay.io/fedora/fedora-bootc:45
 # the EFI system partition (see below), so bootloader-update.service fails and
 # leaves the system 'degraded'. Fedora 45 only has a newer one in
 # updates-testing so far; this line does nothing once the base image has it.
+# GNOME Software's rpm-ostree plugin asks for an admin password at every login
+# to refresh the RPM repos. bootc updates the system, so drop the plugin.
 # Virtual machines are managed with virt-manager instead of the GNOME group's
 # Boxes.
 RUN dnf -y group install --exclude=gnome-boxes \
@@ -17,7 +19,7 @@ RUN dnf -y group install --exclude=gnome-boxes \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
       libvirt-daemon-config-network && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
-    dnf -y remove mcelog && \
+    dnf -y remove mcelog gnome-software-rpm-ostree && \
     dnf clean all && \
     systemctl set-default graphical.target
 
