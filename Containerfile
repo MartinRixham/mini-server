@@ -72,11 +72,16 @@ RUN jq '.default = [{"type": "reject"}] | \
 # container (root and SSH shells stay on the host).
 # It brings in the foot terminal: keep foot itself in the app grid but hide
 # its client and server launchers, which aren't for starting by hand.
+# Containers have their own /etc, but read toolbox-terminal's prompt.sh from the
+# host: have it read files/etc/profile.d/home-path.sh too, so that terminals
+# open at ~ instead of /var/home/<user>.
 RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
     dnf -y install zellij toolbox-terminal video-drivers-amd && \
     dnf clean all && \
     sed -i '/^\[Desktop Entry\]/a NoDisplay=true' \
       /usr/share/applications/footclient.desktop \
-      /usr/share/applications/foot-server.desktop
+      /usr/share/applications/foot-server.desktop && \
+    printf '\n%s\n' '. /run/host/etc/profile.d/home-path.sh' \
+      >> /usr/share/toolbox-terminal/prompt.sh
 
 RUN bootc container lint
