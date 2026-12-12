@@ -10,8 +10,12 @@ FROM quay.io/fedora/fedora-bootc:45
 # the EFI system partition (see below), so bootloader-update.service fails and
 # leaves the system 'degraded'. Fedora 45 only has a newer one in
 # updates-testing so far; this line does nothing once the base image has it.
-RUN dnf -y group install server-product-environment gnome-desktop && \
-    dnf -y install greenboot && \
+# Virtual machines are managed with virt-manager instead of the GNOME group's
+# Boxes.
+RUN dnf -y group install --exclude=gnome-boxes \
+      server-product-environment gnome-desktop && \
+    dnf -y install greenboot virt-manager libvirt-daemon-kvm \
+      libvirt-daemon-config-network && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog && \
     dnf clean all && \
