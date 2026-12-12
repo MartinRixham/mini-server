@@ -41,6 +41,9 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # Nightly, bootc-fetch-apply-updates.service also installs firmware and Flatpak
 # updates
 # (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
+# Flathub is set up by files/etc/flatpak/remotes.d: flatpak adds the remotes it
+# finds there by itself. `flatpak remote-add` would write to /var, which an
+# update doesn't change on machines that are already installed.
 #
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
 # stages a new image, a boot counter is set in GRUB's environment

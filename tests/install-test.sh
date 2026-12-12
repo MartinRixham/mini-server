@@ -296,6 +296,8 @@ vm rm -f /run/firmware-update-reboot
 # So do Flatpak updates.
 vm systemctl cat bootc-fetch-apply-updates.service | grep -q 'flatpak update' ||
   fail "the nightly update does not run flatpak update"
+vm flatpak remotes --system --columns=name | grep -qx flathub ||
+  fail "the Flathub remote is not set up"
 vm flatpak update --system --noninteractive || echo "warning: flatpak update failed (see above)" >&2
 
 vm bootc status
