@@ -12,6 +12,8 @@ FROM quay.io/fedora/fedora-bootc:45
 # updates-testing so far; this line does nothing once the base image has it.
 # GNOME Software's rpm-ostree plugin asks for an admin password at every login
 # to refresh the RPM repos. bootc updates the system, so drop the plugin.
+# PackageKit doesn't run on image-based systems, so its command-not-found helper
+# only adds a D-Bus error to every mistyped command: drop it too.
 # Virtual machines are managed with virt-manager instead of the GNOME group's
 # Boxes.
 # rpm-ostree-countme only reports to Fedora's usage statistics, and leaves the
@@ -22,7 +24,8 @@ RUN dnf -y group install --exclude=gnome-boxes \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
       libvirt-daemon-config-network && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
-    dnf -y remove mcelog gnome-software-rpm-ostree && \
+    dnf -y remove mcelog gnome-software-rpm-ostree \
+      PackageKit-command-not-found && \
     dnf clean all && \
     systemctl set-default graphical.target && \
     systemctl mask rpm-ostree-countme.timer
