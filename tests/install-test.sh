@@ -279,6 +279,11 @@ vm systemctl cat bootc-fetch-apply-updates.service | grep -q firmware-update ||
 vm /usr/libexec/firmware-update || echo "warning: firmware-update failed (see above)" >&2
 vm rm -f /run/firmware-update-reboot
 
+# So do Flatpak updates.
+vm systemctl cat bootc-fetch-apply-updates.service | grep -q 'flatpak update' ||
+  fail "the nightly update does not run flatpak update"
+vm flatpak update --system --noninteractive || echo "warning: flatpak update failed (see above)" >&2
+
 vm bootc status
 booted=$(vm bootc status --format=json | python3 -c \
   'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')

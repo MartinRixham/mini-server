@@ -3,7 +3,8 @@ Mini server config.
 
 ## Automatic rollback
 
-Machines install updates and reboot into them every night. If an update
+Machines install updates and reboot into them every night. Firmware and
+system-wide Flatpak apps are updated at the same time. If an OS update
 doesn't boot properly, greenboot puts the previous image back:
 
 - After an update, the health check

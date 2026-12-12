@@ -38,7 +38,8 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # The initramfs ships prebuilt in the image, so rebuild it to add the module.
 # Every disk has its own EFI system partition: esp-sync.service copies the one
 # bootupd updates to the others at every boot (see files/usr/libexec/esp-sync).
-# Nightly, bootc-fetch-apply-updates.service also installs firmware updates
+# Nightly, bootc-fetch-apply-updates.service also installs firmware and Flatpak
+# updates
 # (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
 #
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
