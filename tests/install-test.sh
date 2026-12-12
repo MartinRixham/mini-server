@@ -304,6 +304,9 @@ vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is 
 vm systemctl start disk-health.service || fail "disk-health reports a problem with both disks present"
 echo "degraded boot is set up and disk-health passes"
 
+[ "$(vm systemctl is-enabled rpm-ostree-countme.timer || true)" = masked ] ||
+  fail "rpm-ostree-countme.timer is not masked"
+
 # greenboot: the health check passed, failed boots reboot, GRUB counts boots.
 vm systemctl is-active --quiet greenboot-healthcheck.service boot-complete.target ||
   { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true

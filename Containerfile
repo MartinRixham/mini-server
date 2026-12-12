@@ -14,6 +14,9 @@ FROM quay.io/fedora/fedora-bootc:45
 # to refresh the RPM repos. bootc updates the system, so drop the plugin.
 # Virtual machines are managed with virt-manager instead of the GNOME group's
 # Boxes.
+# rpm-ostree-countme only reports to Fedora's usage statistics, and leaves the
+# system 'degraded' when it can't reach the mirrors. Mask its timer: Fedora's
+# presets would enable it again at the first boot if it were just disabled.
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
@@ -21,7 +24,8 @@ RUN dnf -y group install --exclude=gnome-boxes \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog gnome-software-rpm-ostree && \
     dnf clean all && \
-    systemctl set-default graphical.target
+    systemctl set-default graphical.target && \
+    systemctl mask rpm-ostree-countme.timer
 
 # Keep booting when one disk of the RAID1 btrfs root dies (see the installer
 # kickstart in installer/install.ks): rootflags=degraded, plus a dracut module that
