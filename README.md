@@ -17,6 +17,8 @@ doesn't boot properly, greenboot puts the previous image back:
   (`EFI/fedora/grubenv`, linked from `/boot/grub2/grubenv`). This means only
   UEFI machines get automatic rollback, and only those installed with this
   setup, because the installer creates the counter file.
+- If GRUB can't load the new image's kernel, it starts the previous image
+  straight away.
 
 The nightly update keeps running. If the registry still holds the broken
 image, it will probably be installed and rolled back again every night until

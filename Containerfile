@@ -29,7 +29,8 @@ RUN dnf -y group install server-product-environment gnome-desktop && \
 # (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
 #
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
-# stages a new image, greenboot sets a boot counter in GRUB's environment.
+# stages a new image, a boot counter is set in GRUB's environment
+# (files/usr/lib/systemd/system/greenboot-set-rollback-trigger.service.d).
 # GRUB can't write to the md /boot, so that is kept on the ESP instead
 # (EFI/fedora/grubenv; files/ replaces greenboot's GRUB snippet with
 # usr/lib/bootupd/grub2-static/configs.d/08_greenboot.cfg, and the installer
