@@ -6,8 +6,13 @@ FROM quay.io/fedora/fedora-bootc:45
 # zram swap comes from zram-generator-defaults, which the server group pulls in.
 # mcelog only supports Intel CPUs: on AMD it fails at every boot and leaves the
 # system 'degraded'. The kernel reports machine checks itself, so drop it.
+# bootupd before 0.4.0 won't follow the installer's /boot/grub2/grubenv link to
+# the EFI system partition (see below), so bootloader-update.service fails and
+# leaves the system 'degraded'. Fedora 45 only has a newer one in
+# updates-testing so far; this line does nothing once the base image has it.
 RUN dnf -y group install server-product-environment gnome-desktop && \
     dnf -y install greenboot && \
+    dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog && \
     dnf clean all && \
     systemctl set-default graphical.target
