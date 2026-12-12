@@ -11,11 +11,15 @@
 # Networking is deliberately left unset: the image must bring the NIC up on
 # its own.
 #
+# The failure scenarios (broken updates, a missing disk) run at the same time,
+# each in its own VM on a copy of the installed disks: 3 VMs with 4 GB each.
+#
 # Needs: qemu-system-x86_64, qemu-img, KVM, OVMF, xorriso, cpio, ssh.
 # Environment overrides:
 #   OVMF_CODE / OVMF_VARS  UEFI firmware (default: Ubuntu's ovmf package)
 #   CHECK_GUI=0            skip the "Server with GUI" checks
-#   LOG_DIR                where serial logs go (default: a temp dir)
+#   LOG_DIR                where serial logs go (default: a temp dir); each
+#                          scenario after the install has its own directory in it
 #   INSTALL_TIMEOUT / BOOT_TIMEOUT  seconds (default 3600 / 900)
 set -euo pipefail
 
@@ -33,7 +37,12 @@ LOG_DIR=${LOG_DIR:-$work}
 mkdir -p "$LOG_DIR"
 qemu_pid=
 stream_pid=
+scenario_pids=()
 cleanup() {
+  if [ "${#scenario_pids[@]}" -gt 0 ]; then
+    kill "${scenario_pids[@]}" 2>/dev/null || true
+    wait "${scenario_pids[@]}" 2>/dev/null || true
+  fi
   [ -n "$qemu_pid" ] && kill "$qemu_pid" 2>/dev/null || true
   [ -n "$stream_pid" ] && kill "$stream_pid" 2>/dev/null || true
   rm -rf "$work"
@@ -72,14 +81,18 @@ fail() {
 fw_format() { case $1 in *.qcow2) echo qcow2 ;; *) echo raw ;; esac; }
 cp "$OVMF_VARS" "$work/vars"
 chmod u+w "$work/vars"
-qemu_common=(
-  -machine q35,accel=kvm -cpu host -smp 4 -m 4096
-  -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
-  -drive "if=pflash,format=$(fw_format "$OVMF_VARS"),file=$work/vars"
-  -display none
-)
-disk1=(-drive "file=$work/disk.qcow2,if=virtio,format=qcow2")
-disk2=(-drive "file=$work/disk2.qcow2,if=virtio,format=qcow2")
+# use_vm_files DIR: run VMs with the firmware variables and disks in DIR.
+use_vm_files() {
+  qemu_common=(
+    -machine q35,accel=kvm -cpu host -smp 4 -m 4096
+    -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
+    -drive "if=pflash,format=$(fw_format "$OVMF_VARS"),file=$1/vars"
+    -display none
+  )
+  disk1=(-drive "file=$1/disk.qcow2,if=virtio,format=qcow2")
+  disk2=(-drive "file=$1/disk2.qcow2,if=virtio,format=qcow2")
+}
+use_vm_files "$work"
 
 log "Reading boot options from the ISO"
 xorriso -osirrox on -indev "$iso" \
@@ -190,8 +203,9 @@ if grep -aq 'The installer will now terminate' "$LOG_DIR/install.log"; then
 fi
 
 port=2222
+ssh_key=$work/id
 vm() {
-  ssh -i "$work/id" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
+  ssh -i "$ssh_key" -p "$port" -o BatchMode=yes -o ConnectTimeout=5 \
     -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     root@127.0.0.1 "$@"
 }
@@ -338,8 +352,8 @@ vm cat /boot/grub2/greenboot-esp.cfg || true
 echo "greenboot's health check passed and GRUB counts boots on the ESP"
 
 # Broken updates: the installed image plus something that breaks it, built in
-# the VM and switched to as bootc does with an update. Each should boot 3 times,
-# then the installed image should start again and greenboot make it the default.
+# the VM and switched to as bootc does with an update (in the scenarios below).
+# Each should boot 3 times, then the installed image should start again and greenboot make it the default.
 log "Preparing broken updates"
 # copy-to-storage tags the booted image localhost/bootc for podman. By default
 # it looks the image up under the name bootc tracks (the registry), but the
@@ -424,56 +438,122 @@ test_rollback() {
   fi
 }
 
+# The scenarios start from the installed system as it is now.
+shutdown_vm
+
+# boot_installed: boot both disks and wait until the boot is complete, so that
+# greenboot's health check is done with GRUB's environment.
+boot_installed() {
+  log "Booting a copy of the installed disks (serial log: $LOG_DIR/boot.log)"
+  boot_vm boot "${disk1[@]}" "${disk2[@]}"
+  local state
+  state=$(vm systemctl is-system-running --wait || true)
+  [ "$state" = running ] || { vm systemctl --failed --no-pager || true; fail "system is '$state', not 'running'"; }
+}
+
+# The rollback is permanent: the next boot starts the installed image again.
+check_rollback_is_permanent() {
+  shutdown_vm
+  log "Booting after the rollback (serial log: $LOG_DIR/boot-rolled-back.log)"
+  boot_vm boot-rolled-back "${disk1[@]}" "${disk2[@]}"
+  booted=$(vm bootc status --format=json | python3 -c \
+    'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
+  [ "$booted" = "$expected_image" ] || fail "after the rollback the machine boots '$booted', not '$expected_image'"
+  vm systemctl is-active --quiet boot-complete.target || fail "greenboot's health check failed after the rollback"
+  echo "the broken updates were rolled back to $expected_image"
+  shutdown_vm
+}
+
 # Boots, but its health check always fails: greenboot reboots. The check logs to
 # the journal, which goes to the serial console (see the test kickstart).
-test_rollback unhealthy 'broken test image: failing' <<'EOF2'
+scenario_unhealthy() {
+  boot_installed
+  test_rollback unhealthy 'broken test image: failing' <<'EOF2'
 FROM localhost/bootc
 RUN printf '%s\n' '#!/bin/bash' \
       'logger -t install-test "broken test image: failing the health check"' 'exit 1' \
       > /usr/lib/greenboot/check/required.d/99-install-test.sh && \
     chmod 755 /usr/lib/greenboot/check/required.d/99-install-test.sh
 EOF2
+  check_rollback_is_permanent
+}
 
 # Never reaches the health check: without an init in the initrd the kernel tries
 # to mount the root itself, which it can't (root=UUID=...), and panics
 # (the pattern leaves out the kernel's second, "end Kernel panic" line).
-test_rollback panic '\] Kernel panic - not syncing' <<'EOF2'
+scenario_panic() {
+  boot_installed
+  test_rollback panic '\] Kernel panic - not syncing' <<'EOF2'
 FROM localhost/bootc
 RUN echo 'kargs = ["rdinit=/install-test-no-init"]' > /usr/lib/bootc/kargs.d/99-install-test.toml
 EOF2
-
-# The rollback is permanent: the next boot starts the installed image again.
-shutdown_vm
-log "Booting after the rollback (serial log: $LOG_DIR/boot-rolled-back.log)"
-boot_vm boot-rolled-back "${disk1[@]}" "${disk2[@]}"
-booted=$(vm bootc status --format=json | python3 -c \
-  'import json,sys; print(json.load(sys.stdin)["status"]["booted"]["image"]["image"]["image"])')
-[ "$booted" = "$expected_image" ] || fail "after the rollback the machine boots '$booted', not '$expected_image'"
-vm systemctl is-active --quiet boot-complete.target || fail "greenboot's health check failed after the rollback"
-echo "the broken updates were rolled back to $expected_image"
-shutdown_vm
+  check_rollback_is_permanent
+}
 
 # The first disk holds the boot entry the installer made, so without it the
 # firmware has to fall back to the second disk's copy of the EFI partition.
-log "Booting with the first disk removed (serial log: $LOG_DIR/boot-degraded.log)"
-boot_vm boot-degraded "${disk2[@]}"
-vm findmnt /sysroot || fail "root is not mounted"
-vm cat /proc/mdstat || true
-vm findmnt /boot || fail "/boot is not mounted with a disk missing"
-vm systemctl is-active --quiet esp-sync.service ||
-  { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service failed with a disk missing"; }
-# /boot/efi is the first disk's ESP, so fstab can't mount it: esp-sync mounts
-# the second disk's, which the firmware booted from and GRUB counted boots on.
-vm findmnt /boot/efi || fail "/boot/efi is not mounted with the first disk missing"
-vm grub2-editenv - list || fail "grub2-editenv cannot read GRUB's environment with a disk missing"
-vm systemctl is-active --quiet boot-complete.target ||
-  { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true
-    fail "greenboot's health check did not pass with a disk missing"; }
-if vm systemctl start disk-health.service; then
-  fail "disk-health passed with a disk missing"
+scenario_degraded() {
+  log "Booting with the first disk removed (serial log: $LOG_DIR/boot-degraded.log)"
+  boot_vm boot-degraded "${disk2[@]}"
+  vm findmnt /sysroot || fail "root is not mounted"
+  vm cat /proc/mdstat || true
+  vm findmnt /boot || fail "/boot is not mounted with a disk missing"
+  vm systemctl is-active --quiet esp-sync.service ||
+    { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service failed with a disk missing"; }
+  # /boot/efi is the first disk's ESP, so fstab can't mount it: esp-sync mounts
+  # the second disk's, which the firmware booted from and GRUB counted boots on.
+  vm findmnt /boot/efi || fail "/boot/efi is not mounted with the first disk missing"
+  vm grub2-editenv - list || fail "grub2-editenv cannot read GRUB's environment with a disk missing"
+  vm systemctl is-active --quiet boot-complete.target ||
+    { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true
+      fail "greenboot's health check did not pass with a disk missing"; }
+  if vm systemctl start disk-health.service; then
+    fail "disk-health passed with a disk missing"
+  fi
+  vm journalctl -b -u disk-health.service --no-pager -n 20 || true
+  vm cat /run/motd.d/50-disk-health || fail "no disk warning for SSH logins"
+  echo "booted with a disk missing and disk-health reports it"
+  shutdown_vm
+}
+
+# start_scenario NAME PORT: run scenario_NAME in the background, in a VM with
+# its own SSH port, firmware variables, logs, and overlays on the installed
+# disks (which must not change while it runs). Its output is prefixed.
+start_scenario() {
+  local name=$1
+  (
+    base=$work
+    work=$base/$name
+    LOG_DIR=$LOG_DIR/$name
+    port=$2
+    scenario_pids=()
+    trap cleanup EXIT
+    trap 'exit 143' TERM
+    mkdir -p "$work" "$LOG_DIR"
+    cp "$base/vars" "$work/vars"
+    for disk in disk disk2; do
+      qemu-img create -q -f qcow2 -b "$base/$disk.qcow2" -F qcow2 "$work/$disk.qcow2"
+    done
+    use_vm_files "$work"
+    "scenario_$name"
+    log "PASS"
+  ) > >(sed -u "s/^/[$name] /") 2>&1 &
+  scenario_pids+=($!)
+}
+
+log "Running the failure scenarios at the same time"
+scenarios=(unhealthy panic degraded)
+for i in "${!scenarios[@]}"; do
+  start_scenario "${scenarios[i]}" $((port + 1 + i))
+done
+failed=()
+for i in "${!scenarios[@]}"; do
+  wait "${scenario_pids[i]}" || failed+=("${scenarios[i]}")
+done
+scenario_pids=()
+sleep 1 # let sed print the last lines
+if [ "${#failed[@]}" -gt 0 ]; then
+  printf '\nFAIL: scenarios: %s (see the lines starting with [NAME] above)\n' "${failed[*]}" >&2
+  exit 1
 fi
-vm journalctl -b -u disk-health.service --no-pager -n 20 || true
-vm cat /run/motd.d/50-disk-health || fail "no disk warning for SSH logins"
-echo "booted with a disk missing and disk-health reports it"
-shutdown_vm
 log "PASS"

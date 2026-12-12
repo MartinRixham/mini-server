@@ -30,15 +30,38 @@ jobs:
       - name: Set image name
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
+      # Two images, built at the same time: the server image, and the installer
+      # ISO's own system (Anaconda in a bootable container, with the kickstart:
+      # see installer/Containerfile). The installer image only needs the server
+      # image's name, not the image. Its output is shown once it is done.
       # Rootful podman so image-builder can read the images from the same storage.
-      - name: Build image
+      - name: Build server and installer images
         run: |
+          # Pull the base image first, so the builds don't both download it.
+          awk '$1 == "FROM" {print $2}' Containerfile installer/Containerfile | sort -u |
+            xargs -n 1 sudo podman pull
+
           sudo podman build \
-            --pull=newer \
+            --build-arg PAYLOAD_REF="$IMAGE:latest" \
+            -t localhost/mini-server-installer:latest \
+            installer/ > "$RUNNER_TEMP/installer-build.log" 2>&1 &
+          installer=$!
+
+          server_rc=0
+          sudo podman build \
             --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}" \
             --label org.opencontainers.image.revision="${{ github.sha }}" \
             -t localhost/mini-server-unchunked:latest \
-            -f Containerfile .
+            -f Containerfile . || server_rc=$?
+
+          installer_rc=0
+          wait "$installer" || installer_rc=$?
+          echo "::group::Installer image build"
+          cat "$RUNNER_TEMP/installer-build.log"
+          echo "::endgroup::"
+          [ "$server_rc" = 0 ] || echo "::error::the server image build failed ($server_rc)"
+          [ "$installer_rc" = 0 ] || echo "::error::the installer image build failed ($installer_rc)"
+          [ "$server_rc" = 0 ] && [ "$installer_rc" = 0 ]
 
       # Split the image into many small layers, grouped by package, instead of
       # one ~1 GB layer per RUN. The installer unpacks each layer into a
@@ -62,16 +85,6 @@ jobs:
           sudo podman image inspect "$IMAGE:latest" --format '{{len .RootFS.Layers}} layers'
           sudo podman image inspect "$IMAGE:latest" --format '{{json .Labels}}'
           sudo podman image tree "$IMAGE:latest" | head -n 100
-
-      # The installer ISO's own system: Anaconda in a bootable container, with
-      # the kickstart, made for this image (see installer/Containerfile).
-      - name: Build installer image
-        run: |
-          sudo podman build \
-            --pull=newer \
-            --build-arg PAYLOAD_REF="$IMAGE:latest" \
-            -t localhost/mini-server-installer:latest \
-            installer/
 
       # image-builder makes the installer image into an ISO and embeds the
       # server image in it. It runs in a Fedora container, so the ISO is built
