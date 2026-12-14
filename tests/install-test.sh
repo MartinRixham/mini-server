@@ -328,6 +328,25 @@ echo "degraded boot is set up and disk-health passes"
 [ "$(vm systemctl is-enabled rpm-ostree-countme.timer || true)" = masked ] ||
   fail "rpm-ostree-countme.timer is not masked"
 
+# Home snapshots: the installer made /home a subvolume, and snapper's hourly
+# job takes a snapshot of it.
+home=$(vm findmnt -no FSTYPE,FSROOT /var/home || true)
+[ "$(echo $home)" = "btrfs /home" ] || fail "/var/home is not the btrfs subvolume 'home' (findmnt: $home)"
+vm systemctl is-active --quiet snapper-timeline.timer || fail "snapper-timeline.timer is not running"
+vm systemctl is-active --quiet snapper-cleanup.timer || fail "snapper-cleanup.timer is not running"
+[ "$(vm stat -c %U:%a /var/home/.snapshots)" = root:750 ] || fail "/var/home/.snapshots is not only for root"
+labels=$(vm restorecon -nv /var/home /var/home/.snapshots)
+[ -z "$labels" ] || fail "/var/home has wrong SELinux labels: $labels"
+vm 'mkdir /var/home/install-test && echo "keep me" > /var/home/install-test/file'
+vm systemctl start snapper-timeline.service || fail "snapper-timeline.service failed"
+vm rm -r /var/home/install-test
+vm snapper -c home list || fail "snapper cannot list the home snapshots"
+vm 'grep -qx "keep me" /var/home/.snapshots/*/snapshot/install-test/file' ||
+  { vm journalctl -b -u snapper-timeline.service -u snapperd.service --no-pager || true
+    fail "the deleted file is not in a home snapshot"; }
+vm systemctl start snapper-cleanup.service || fail "snapper-cleanup.service failed"
+echo "home directories are snapshotted"
+
 # greenboot: the health check passed, failed boots reboot, GRUB counts boots.
 vm systemctl is-active --quiet greenboot-healthcheck.service boot-complete.target ||
   { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true
@@ -500,6 +519,7 @@ scenario_degraded() {
   vm findmnt /sysroot || fail "root is not mounted"
   vm cat /proc/mdstat || true
   vm findmnt /boot || fail "/boot is not mounted with a disk missing"
+  vm findmnt /var/home || fail "/home is not mounted with a disk missing"
   vm systemctl is-active --quiet esp-sync.service ||
     { vm journalctl -b -u esp-sync.service --no-pager || true; fail "esp-sync.service failed with a disk missing"; }
   # /boot/efi is the first disk's ESP, so fstab can't mount it: esp-sync mounts

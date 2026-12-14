@@ -29,6 +29,27 @@ a machine, run `bootc status` and
 script in `files/usr/lib/greenboot/check/required.d/` (if it fails, the boot
 counts as failed) or `wanted.d/` (if it fails, the failure is only reported).
 
+## Home snapshots
+
+snapper takes a snapshot of everybody's home directories every hour, and keeps
+10 hourly, 10 daily, 10 monthly and 10 yearly ones (snapper's defaults; on a
+machine they are in `/etc/snapper/configs/home`). Browse and restore them with Btrfs
+Assistant on the desktop, or in a terminal. They are in `/home/.snapshots`,
+which only root can read:
+
+```sh
+sudo snapper -c home list
+sudo cp -a /home/.snapshots/NUMBER/snapshot/USER/FILE /home/USER/
+```
+
+Snapshots are on the same disks as the files, so they help with a deleted or
+overwritten file, but they are not a backup. Deleting a big file only frees its
+space once the last snapshot that holds it is gone; to free it sooner, run
+`sudo snapper -c home delete NUMBER`.
+
+This needs `/home` to be a btrfs subvolume, which the installer creates.
+Machines installed before this was added take no snapshots: reinstall them.
+
 ## Signed images
 
 CI signs every image it pushes, and installed machines only accept updates

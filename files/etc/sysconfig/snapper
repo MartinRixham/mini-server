@@ -1,0 +1,2 @@
+# The snapper configs in /etc/snapper/configs to use, separated by spaces.
+SNAPPER_CONFIGS="home"

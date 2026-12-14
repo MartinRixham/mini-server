@@ -39,6 +39,8 @@ xconfig --startxonboot
 # to real ESPs (an md member has the wrong partition type), and the firmware
 # writes to an ESP behind md's back. bootupd installs and updates the first
 # disk's ESP (/boot/efi); esp-sync copies it to the others (see %post).
+# /home is a subvolume of the btrfs volume, so that snapper can snapshot it
+# (btrfs only snapshots whole subvolumes).
 # No swap partition: zram is set up in the image.
 %include /tmp/part.ks
 
@@ -86,6 +88,8 @@ raid=
   done
   [ -n "$boot" ] && echo "raid /boot --level=RAID1 --fstype=ext4 --device=boot$boot"
   echo "btrfs / --label=root $raid$members"
+  # The last argument is the volume it is in, by its label.
+  echo "btrfs /home --subvol --name=home root"
 } > /tmp/part.ks
 cat /tmp/part.ks
 %end
@@ -127,6 +131,11 @@ if mountpoint -q /boot/efi; then
   ls -l /boot/grub2/grubenv "$env"
   cat /boot/grub2/greenboot-esp.cfg
 fi
+# Where snapper keeps its snapshots of /home. `snapper create-config` would
+# make this, but the config is already in the image
+# (/etc/snapper/configs/home, see the Containerfile). tmpfiles.d/home-snapshots.conf sets its
+# permissions at boot.
+btrfs subvolume create /var/home/.snapshots
 # Copy the ESP that bootupd just installed to the other disks.
 /usr/libexec/esp-sync
 %end

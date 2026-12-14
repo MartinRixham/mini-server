@@ -22,7 +22,7 @@ FROM quay.io/fedora/fedora-bootc:45
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
-      libvirt-daemon-config-network && \
+      libvirt-daemon-config-network snapper btrfs-assistant && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog gnome-software-rpm-ostree \
       PackageKit-command-not-found && \
@@ -45,6 +45,12 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # finds there by itself. `flatpak remote-add` would write to /var, which an
 # update doesn't change on machines that are already installed.
 #
+# Hourly snapshots of the home directories: snapper's timers, with its default
+# config (how many to keep) pointed at /var/home. `snapper create-config` would
+# need the subvolume to exist, so copy the template. The installer makes /home the btrfs
+# subvolume that needs. The OS itself needs no snapshots: bootc keeps the
+# previous image. Btrfs Assistant is a graphical way to browse and restore them.
+#
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
 # stages a new image, a boot counter is set in GRUB's environment
 # (files/usr/lib/systemd/system/greenboot-set-rollback-trigger.service.d).
@@ -61,7 +67,12 @@ RUN dnf -y group install --exclude=gnome-boxes \
 COPY files/ /
 RUN kver=$(ls /usr/lib/modules) && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
-    systemctl enable disk-health.timer esp-sync.service greenboot-healthcheck.service
+    systemctl enable disk-health.timer esp-sync.service greenboot-healthcheck.service \
+      snapper-timeline.timer snapper-cleanup.timer && \
+    sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
+      /usr/share/snapper/config-templates/default > /etc/snapper/configs/home && \
+    grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
+    grep -qx 'TIMELINE_CREATE="yes"' /etc/snapper/configs/home
 
 # Verified updates: bootc only accepts a server image signed with the key whose
 # public half is files/etc/pki/containers/mini-server.pub (CI signs every push;
