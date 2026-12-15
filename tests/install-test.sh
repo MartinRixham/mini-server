@@ -7,14 +7,16 @@
 # The ISO is interactive, so the test boots the ISO's own kernel and initrd
 # with a test-only kickstart (added to the initrd) that %includes the ISO's
 # real kickstart (which sets up partitioning) and then adds the answers a
-# person would give: lock root with an SSH key, power off.
+# person would give: an encryption passphrase, lock root with an SSH key, power off.
+# The first boot is given the passphrase on the serial console. From then on the
+# VM's TPM (emulated by swtpm) has to unlock the disks.
 # Networking is deliberately left unset: the image must bring the NIC up on
 # its own.
 #
 # The failure scenarios (broken updates, a missing disk) run at the same time,
 # each in its own VM on a copy of the installed disks: 3 VMs with 4 GB each.
 #
-# Needs: qemu-system-x86_64, qemu-img, KVM, OVMF, xorriso, cpio, ssh.
+# Needs: qemu-system-x86_64, qemu-img, KVM, OVMF, swtpm, xorriso, cpio, ssh, python3.
 # Environment overrides:
 #   OVMF_CODE / OVMF_VARS  UEFI firmware (default: Ubuntu's ovmf package)
 #   CHECK_GUI=0            skip the "Server with GUI" checks
@@ -81,8 +83,9 @@ fail() {
 fw_format() { case $1 in *.qcow2) echo qcow2 ;; *) echo raw ;; esac; }
 cp "$OVMF_VARS" "$work/vars"
 chmod u+w "$work/vars"
-# use_vm_files DIR: run VMs with the firmware variables and disks in DIR.
+# use_vm_files DIR: run VMs with the firmware variables, TPM and disks in DIR.
 use_vm_files() {
+  vm_files=$1
   qemu_common=(
     -machine q35,accel=kvm -cpu host -smp 4 -m 4096
     -drive "if=pflash,format=$(fw_format "$OVMF_CODE"),readonly=on,file=$OVMF_CODE"
@@ -120,6 +123,7 @@ esac
 echo "install entry: $iso_args"
 echo "$iso_ks (included from the test kickstart as $iso_ks_include)"
 
+passphrase='install test passphrase'
 ssh-keygen -q -t ed25519 -N '' -f "$work/id"
 mkdir "$work/ks"
 cat > "$work/ks/test.ks" <<EOF
@@ -129,6 +133,14 @@ rootpw --lock
 sshkey --username=root "$(cat "$work/id.pub")"
 firstboot --disable
 poweroff
+
+# The ISO's %pre (which runs before this one) leaves out the passphrase, so that
+# Anaconda asks for it. Nobody is there to answer.
+%pre --erroronfail
+grep -q -- --encrypted /tmp/part.ks
+! grep -q -- --passphrase /tmp/part.ks
+sed -i 's/--encrypted/& --passphrase="$passphrase"/' /tmp/part.ks
+%end
 
 # Test-only: copy the installed system's journal to the serial console so
 # boot.log shows why SSH fails (network, sshd, key auth).
@@ -209,17 +221,53 @@ vm() {
     -o LogLevel=ERROR -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
     root@127.0.0.1 "$@"
 }
+# asks_passphrase LOG: whether the disks' passphrase was asked for.
+asks_passphrase() { grep -aqi 'enter passphrase for disk' "$1"; }
+# type_passphrase LOG: wait until the passphrase is asked for, and type it.
+# Be slow: the initrd must not take a locked disk for a missing one, which it
+# does with disks that don't show up within 30s.
+type_passphrase() {
+  local deadline=$((SECONDS + BOOT_TIMEOUT))
+  until asks_passphrase "$1"; do
+    kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited before asking for the passphrase"
+    [ "$SECONDS" -lt "$deadline" ] || fail "the passphrase was not asked for within ${BOOT_TIMEOUT}s"
+    sleep 1
+  done
+  echo "asked for the passphrase: typing it in 60s"
+  sleep 60
+  python3 - "$vm_files/serial.sock" "$passphrase" <<'EOF2'
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+s.sendall(sys.argv[2].encode() + b"\r")
+time.sleep(1)
+EOF2
+}
 # boot_vm LOG_NAME QEMU_DISK_ARGS...: boot the installed system, wait for SSH.
+# With first_boot=1 the passphrase has to be typed, otherwise the TPM has to
+# unlock the disks.
 boot_vm() {
   local name=$1; shift
-  stream_log "$LOG_DIR/$name.log" "$name"
+  local log=$LOG_DIR/$name.log
+  : > "$log"
+  stream_log "$log" "$name"
+  # The TPM's contents stay in tpm/. swtpm exits with the VM (--terminate).
+  mkdir -p "$vm_files/tpm"
+  swtpm socket --tpm2 --tpmstate "dir=$vm_files/tpm" \
+    --ctrl "type=unixio,path=$vm_files/tpm.sock" --terminate --daemon
   qemu-system-x86_64 "${qemu_common[@]}" "$@" \
+    -chardev "socket,id=tpm,path=$vm_files/tpm.sock" \
+    -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-crb,tpmdev=tpm0 \
     -nic "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:$port-:22" \
-    -serial "file:$LOG_DIR/$name.log" &
+    -chardev "socket,id=serial,path=$vm_files/serial.sock,server=on,wait=off,logfile=$log" \
+    -serial chardev:serial &
   qemu_pid=$!
+  [ -z "${first_boot:-}" ] || type_passphrase "$log"
   local deadline=$((SECONDS + BOOT_TIMEOUT)) ssh_err
   until ssh_err=$(vm true 2>&1); do
     kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
+    [ -n "${first_boot:-}" ] || ! asks_passphrase "$log" ||
+      fail "the TPM did not unlock the disks: the passphrase was asked for"
     [ "$SECONDS" -lt "$deadline" ] ||
       fail "no SSH within ${BOOT_TIMEOUT}s of boot; last ssh error: ${ssh_err:-<none>}"
     sleep 10
@@ -234,7 +282,7 @@ shutdown_vm() {
 }
 
 log "Booting the installed disks (serial log: $LOG_DIR/boot.log)"
-boot_vm boot "${disk1[@]}" "${disk2[@]}"
+first_boot=1 boot_vm boot "${disk1[@]}" "${disk2[@]}"
 
 log "Checking the installed system"
 state=$(vm systemctl is-system-running --wait || true)
@@ -252,6 +300,30 @@ vm btrfs filesystem df /sysroot
 profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 == "Metadata" {print $1 "=" $2}' | sort | tr '\n' ' ' || true)
 [ "$profiles" = "Data=RAID1 Metadata=RAID1 " ] || fail "btrfs profiles are '$profiles', expected RAID1 data and metadata"
 echo "root is a RAID1 btrfs volume across both disks"
+
+# Every member of the root is on LUKS, and the TPM was set up to unlock it when
+# the passphrase was typed. The scenarios below boot with only the TPM.
+vm lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS
+vm cat /etc/crypttab /proc/cmdline
+vm bash -s <<'EOF2' || fail "the root is not encrypted on both disks, with the TPM and the passphrase"
+set -eu
+members=$(btrfs filesystem show --raw /sysroot | awk '$1 == "devid" {print $NF}')
+[ "$(echo "$members" | wc -l)" = 2 ]
+for member in $members; do
+  [ "$(lsblk -dno TYPE "$member")" = crypt ]
+  dmsetup table "$member" | grep -qw allow_discards
+  disk=$(lsblk -nsrpo NAME,FSTYPE "$member" | awk '$2 == "crypto_LUKS" {print $1}')
+  slots=$(systemd-cryptenroll "$disk")
+  echo "$disk:"; echo "$slots"
+  [ "$(echo "$slots" | grep -cw tpm2)" = 1 ]
+  [ "$(echo "$slots" | grep -cw password)" = 1 ]
+done
+systemctl is-active --quiet luks-tpm-enroll.service
+EOF2
+if grep -aq 'mounting it degraded' "$LOG_DIR/boot.log"; then
+  fail "the root was mounted degraded while the passphrase was being typed"
+fi
+echo "the root is encrypted on both disks and the TPM can unlock it"
 
 vm cat /proc/mdstat || true
 # The md device shows as type raid1 with a partition on each disk under it.
@@ -587,7 +659,7 @@ scenario_degraded() {
 }
 
 # start_scenario NAME PORT: run scenario_NAME in the background, in a VM with
-# its own SSH port, firmware variables, logs, and overlays on the installed
+# its own SSH port, firmware variables, TPM, logs, and overlays on the installed
 # disks (which must not change while it runs). Its output is prefixed.
 start_scenario() {
   local name=$1
@@ -601,6 +673,7 @@ start_scenario() {
     trap 'exit 143' TERM
     mkdir -p "$work" "$LOG_DIR"
     cp "$base/vars" "$work/vars"
+    cp -r "$base/tpm" "$work/tpm"
     for disk in disk disk2; do
       qemu-img create -q -f qcow2 -b "$base/$disk.qcow2" -F qcow2 "$work/$disk.qcow2"
     done

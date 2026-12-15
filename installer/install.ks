@@ -41,6 +41,10 @@ xconfig --startxonboot
 # disk's ESP (/boot/efi); esp-sync copies it to the others (see %post).
 # /home is a subvolume of the btrfs volume, so that snapper can snapshot it
 # (btrfs only snapshots whole subvolumes).
+# Every member of the btrfs volume is encrypted with LUKS. No passphrase is set
+# here, so Anaconda asks for one before it shows its hub. The TPM is set up to
+# unlock the disks at the first boot (/usr/libexec/luks-tpm-enroll in the image).
+# /boot and the ESPs are not encrypted.
 # No swap partition: zram is set up in the image.
 %include /tmp/part.ks
 
@@ -83,7 +87,7 @@ raid=
     fi
     [ $# -ge 2 ] && echo "part raid.boot.$n --size=1024 --ondisk=$d" && boot="$boot raid.boot.$n"
     [ $# -ge 2 ] || echo "part /boot --fstype=ext4 --size=1024 --ondisk=$d"
-    echo "part btrfs.$n --size=1 --grow --ondisk=$d"
+    echo "part btrfs.$n --size=1024 --grow --ondisk=$d --encrypted --luks-version=luks2"
     members="$members btrfs.$n"
   done
   [ -n "$boot" ] && echo "raid /boot --level=RAID1 --fstype=ext4 --device=boot$boot"
@@ -111,6 +115,22 @@ awk '
 ' /etc/fstab > /etc/fstab.new
 mv /etc/fstab.new /etc/fstab
 cat /etc/fstab
+# The initrd unlocks the disks (see kargs.d/30-luks.toml in the image). Have the
+# booted system leave them alone until the end of the shutdown
+# (x-initrd.attach), and not wait for one that is missing (nofail).
+if [ -f /etc/crypttab ]; then
+awk '
+  NF >= 2 && $1 !~ /^#/ {
+    opts = "tpm2-device=auto,discard,nofail,x-initrd.attach"
+    print $1, $2, (NF >= 3 ? $3 : "none"), opts
+    next
+  }
+  { print }
+' /etc/crypttab > /etc/crypttab.new
+cat /etc/crypttab.new > /etc/crypttab
+rm /etc/crypttab.new
+cat /etc/crypttab
+fi
 # GRUB's environment, which holds greenboot's boot counter, goes on the ESP:
 # GRUB cannot write to /boot, an md mirror (see
 # /usr/lib/bootupd/grub2-static/configs.d/08_greenboot.cfg in the image).

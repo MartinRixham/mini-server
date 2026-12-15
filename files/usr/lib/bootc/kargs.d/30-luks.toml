@@ -1,0 +1,9 @@
+# The disks of the btrfs root are encrypted with LUKS (installer/install.ks).
+# The initrd is the same on every machine, so it has no crypttab: the installer
+# names the disks on the kernel command line (rd.luks.uuid), and these are the
+# options for them. Does nothing on machines installed without encryption.
+# - tpm2-device=auto: unlock with the TPM; ask for the passphrase if that fails.
+# - discard: let fstrim reach SSDs. It shows which blocks are unused to someone
+#   holding the disk.
+# - nofail: don't hold up the boot for a disk that is missing.
+kargs = ["rd.luks.options=tpm2-device=auto,discard,nofail"]

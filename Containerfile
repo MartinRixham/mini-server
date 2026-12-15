@@ -1,28 +1,19 @@
 FROM quay.io/fedora/fedora-bootc:45
 
-# A server with a GNOME desktop: Fedora Server's package selection plus the
-# GNOME group, baked into the image (a bootc install copies the image as-is, so
-# software can't be picked in the installer). Boot to the graphical login.
-# zram swap comes from zram-generator-defaults, which the server group pulls in.
-# mcelog only supports Intel CPUs: on AMD it fails at every boot and leaves the
-# system 'degraded'. The kernel reports machine checks itself, so drop it.
-# bootupd before 0.4.0 won't follow the installer's /boot/grub2/grubenv link to
-# the EFI system partition (see below), so bootloader-update.service fails and
-# leaves the system 'degraded'. Fedora 45 only has a newer one in
-# updates-testing so far; this line does nothing once the base image has it.
-# GNOME Software's rpm-ostree plugin asks for an admin password at every login
-# to refresh the RPM repos. bootc updates the system, so drop the plugin.
-# PackageKit doesn't run on image-based systems, so its command-not-found helper
-# only adds a D-Bus error to every mistyped command: drop it too.
-# Virtual machines are managed with virt-manager instead of the GNOME group's
-# Boxes.
-# rpm-ostree-countme only reports to Fedora's usage statistics, and leaves the
-# system 'degraded' when it can't reach the mirrors. Mask its timer: Fedora's
-# presets would enable it again at the first boot if it were just disabled.
-# multipathd-queueing.service fails at every shutdown unless multipathd runs,
-# which it doesn't without an /etc/multipath.conf: mask it.
-# systemd-tmpfiles expects /usr/local/sbin, which the base image doesn't have,
-# and can't make it on a machine, where /usr is read-only.
+# Fedora Server plus the GNOME desktop, baked in because a bootc install can't
+# pick software in the installer.
+# - bootupd: before 0.4.0, bootloader-update.service fails on the installer's
+#   /boot/grub2/grubenv link to the ESP. Fedora 45 only has a newer one in
+#   updates-testing; this does nothing once the base image has it.
+# - virt-manager replaces the GNOME group's Boxes.
+# - mcelog fails at every boot on AMD; the kernel reports machine checks itself.
+# - gnome-software-rpm-ostree asks for an admin password at every login; bootc
+#   does the updates.
+# - PackageKit-command-not-found only prints D-Bus errors on image-based systems.
+# - rpm-ostree-countme (usage statistics) fails when the mirrors are unreachable.
+#   Masked, as presets would re-enable it at first boot.
+# - multipathd-queueing fails at every shutdown when multipathd isn't running.
+# - systemd-tmpfiles needs /usr/local/sbin, and can't make it: /usr is read-only.
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
@@ -36,56 +27,50 @@ RUN dnf -y group install --exclude=gnome-boxes \
     systemctl mask rpm-ostree-countme.timer multipathd-queueing.service && \
     mkdir -p /usr/local/sbin
 
-# Keep booting when one disk of the RAID1 btrfs root dies (see the installer
-# kickstart in installer/install.ks): rootflags=degraded, plus a dracut module that
-# lets the initrd mount the root degraded once it has waited 30s for missing
-# disks. The /boot md mirror is started degraded by mdadm's own last-resort
-# timer. disk-health.timer then reports the missing disk.
-# The initramfs ships prebuilt in the image, so rebuild it to add the module.
-# dracut copies /root, a link to /var/roothome, which only exists once booted.
-# At shutdown dracut-shutdown.service unpacks the initramfs again, to detach the
-# root disks from there. It doesn't know bootc's name for it (initramfs.img), so
-# link the name it looks for.
-# Every disk has its own EFI system partition: esp-sync.service copies the one
-# bootupd updates to the others at every boot (see files/usr/libexec/esp-sync).
-# Nightly, bootc-fetch-apply-updates.service also installs firmware and Flatpak
-# updates
-# (files/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d).
-# Flathub is set up by files/etc/flatpak/remotes.d: flatpak adds the remotes it
-# finds there by itself. `flatpak remote-add` would write to /var, which an
-# update doesn't change on machines that are already installed.
+# Degraded boot: if a disk of the RAID1 btrfs root (installer/install.ks) dies,
+# rootflags=degraded and the 91btrfs-degraded dracut module mount it anyway after
+# waiting 30s. dracut starts the /boot md mirror degraded after about 2 minutes
+# (rd.md.uuid), so such a boot takes that long. disk-health.timer reports the
+# missing disk.
 #
-# Hourly snapshots of the home directories: snapper's timers, with its default
-# config (how many to keep) pointed at /var/home. `snapper create-config` would
-# need the subvolume to exist, so copy the template. The installer makes /home the btrfs
-# subvolume that needs. The OS itself needs no snapshots: bootc keeps the
-# previous image. Btrfs Assistant is a graphical way to browse and restore them.
+# Encryption: the root disks use LUKS (installer/install.ks). The TPM unlocks them
+# (kargs.d/30-luks.toml), so the nightly reboot needs nobody; the passphrase is the
+# fallback. luks-tpm-enroll.service sets up the TPM when the passphrase was typed.
 #
-# btrfs maintenance: a monthly scrub and a weekly balance, scheduled in
-# files/etc/sysconfig/btrfsmaintenance. btrfsmaintenance-refresh-cron.sh makes
-# the timers from that file; it hides errors, so check them. The .path unit runs
-# it again when the file is changed on a machine.
+# Initramfs: rebuilt to add that module. dracut copies /root, a link to
+# /var/roothome, which doesn't exist in the build. dracut-shutdown.service unpacks
+# the initramfs at shutdown to detach the root disks, but looks for it as
+# "initrd", so link that name.
 #
-# Automatic rollback of a bad update (greenboot, installed above): when bootc
-# stages a new image, a boot counter is set in GRUB's environment
-# (files/usr/lib/systemd/system/greenboot-set-rollback-trigger.service.d).
-# GRUB can't write to the md /boot, so that is kept on the ESP instead
-# (EFI/fedora/grubenv; files/ replaces greenboot's GRUB snippet with
-# usr/lib/bootupd/grub2-static/configs.d/08_greenboot.cfg, and the installer
-# links /boot/grub2/grubenv to it). GRUB counts down every boot, and the
-# health check (files/usr/lib/greenboot/check/required.d) clears the counter
-# once the server is up; when it fails, greenboot reboots. After 3 failed boots GRUB
-# starts the previous image, and greenboot makes it the default. Boots that
-# never reach the health check also reboot, so they count: a kernel panic or
-# a failed initrd (kargs.d/20-greenboot.toml), and a hang if the machine has a
-# hardware watchdog (system.conf.d/50-watchdog.conf).
+# Bootloader: esp-sync.service copies the EFI system partition bootupd updates to
+# the other disks at every boot.
+#
+# Updates: bootc-fetch-apply-updates.service.d adds firmware and Flatpak updates
+# to the nightly OS update. Flathub comes from files/etc/flatpak/remotes.d, as
+# `flatpak remote-add` writes to /var, which updates don't change.
+#
+# Home snapshots: hourly, by snapper with its default config pointed at /var/home.
+# Copy the template, as `snapper create-config` needs the subvolume (made by the
+# installer) to exist. The OS needs none: bootc keeps the previous image.
+#
+# btrfs maintenance: scheduled in files/etc/sysconfig/btrfsmaintenance.
+# btrfsmaintenance-refresh-cron.sh makes the timers from it but hides errors, so
+# check them. The .path unit reruns it when the file changes on a machine.
+#
+# Rollback: for a new image, greenboot sets a boot counter on the ESP, as GRUB
+# can't write to the md /boot (see 08_greenboot.cfg). GRUB counts down every boot
+# and the health check (greenboot/check/required.d) clears the counter, or reboots
+# if it fails. After 3 failed boots GRUB starts the previous image, and greenboot
+# makes it the default. Kernel panics and initrd failures
+# (kargs.d/20-greenboot.toml) and, with a hardware watchdog, hangs
+# (system.conf.d/50-watchdog.conf) also reboot, so they count.
 COPY files/ /
 RUN kver=$(ls /usr/lib/modules) && \
     mkdir -p "$(realpath -m /root)" && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
     ln -s initramfs.img "/usr/lib/modules/$kver/initrd" && \
-    systemctl enable disk-health.timer esp-sync.service greenboot-healthcheck.service \
-      snapper-timeline.timer snapper-cleanup.timer && \
+    systemctl enable disk-health.timer esp-sync.service luks-tpm-enroll.service \
+      greenboot-healthcheck.service snapper-timeline.timer snapper-cleanup.timer && \
     sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
       /usr/share/snapper/config-templates/default > /etc/snapper/configs/home && \
     grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
@@ -96,22 +81,18 @@ RUN kver=$(ls /usr/lib/modules) && \
     grep -qx 'OnCalendar=Sat .*' /etc/systemd/system/btrfs-scrub.timer.d/schedule.conf && \
     grep -qx 'OnCalendar=Sun .*' /etc/systemd/system/btrfs-balance.timer.d/schedule.conf
 
-# Users' containers (toolboxes included) are stored in /var/lib/user-containers
-# instead of their home directories, so the snapshots above don't keep deleted
-# ones for years (files/usr/share/containers/storage.rootless.conf.d). Their
-# SELinux labels are in files/etc/selinux/targeted/contexts/files. semanage
-# writes that file again from its own copy when someone uses it on a machine, so
-# put them there too. (semanage itself can't change the policy in a build.)
+# Users' containers (toolboxes included) are stored in /var/lib/user-containers,
+# so home snapshots don't keep deleted ones (storage.rootless.conf.d). semanage
+# regenerates file_contexts.local from its own copy when used on a machine, so put
+# the SELinux labels there too; semanage can't change the policy in a build.
 RUN install -m 600 /etc/selinux/targeted/contexts/files/file_contexts.local \
       /etc/selinux/targeted/active/file_contexts.local && \
     matchpathcon -n /var/lib/user-containers/1000/overlay | grep -q :container_ro_file_t:
 
-# Verified updates: bootc only accepts a server image signed with the key whose
-# public half is files/etc/pki/containers/mini-server.pub (CI signs every push;
-# the installer has bootc enforce this policy, see installer/install.ks).
-# bootc refuses to enforce a policy whose default accepts anything, so the
-# default is reject and each transport accepts anything instead: images from
-# anywhere else (toolbox, podman pull) work as before.
+# Only accept server images signed with our key (CI signs every push; the
+# installer has bootc enforce this, see installer/install.ks). bootc refuses a
+# policy whose default accepts anything, so reject by default and accept anything
+# per transport: images from elsewhere (toolbox, podman pull) work as before.
 RUN jq '.default = [{"type": "reject"}] | \
       reduce ("docker", "docker-archive", "docker-daemon", "oci", "oci-archive", \
               "containers-storage", "dir", "sif", "tarball") as $t \
@@ -121,16 +102,13 @@ RUN jq '.default = [{"type": "reject"}] | \
           "keyPath": "/etc/pki/containers/mini-server.pub"}]' \
       /usr/share/containers/policy.json > /etc/containers/policy.json
 
-# RPMFission (https://github.com/MartinRixham/rpmfission): the repo file and
-# its signing key are in files/etc. Import the key so dnf trusts it without
-# asking.
-# toolbox-terminal starts users' interactive terminals inside a toolbox
-# container (root and SSH shells stay on the host).
-# It brings in the foot terminal: keep foot itself in the app grid but hide
-# its client and server launchers, which aren't for starting by hand.
-# Containers have their own /etc, but read toolbox-terminal's prompt.sh from the
-# host: have it read files/etc/profile.d/home-path.sh too, so that terminals
-# open at ~ instead of /var/home/<user>.
+# RPMFission (https://github.com/MartinRixham/rpmfission): import its key so dnf
+# doesn't ask.
+# toolbox-terminal starts users' interactive terminals in a toolbox container
+# (root and SSH shells stay on the host). It brings in foot: hide foot's client
+# and server launchers, which aren't for starting by hand. Containers have their
+# own /etc but read prompt.sh from the host, so have it read home-path.sh too:
+# terminals then open at ~ instead of /var/home/<user>.
 RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
     dnf -y install zellij toolbox-terminal video-drivers-amd && \
     dnf clean all && \
@@ -140,13 +118,11 @@ RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
     printf '\n%s\n' '. /run/host/etc/profile.d/home-path.sh' \
       >> /usr/share/toolbox-terminal/prompt.sh
 
-# Clean up what the build left in /run, /tmp and /var (logs, caches; all of it
-# is made again when needed). Machines only get the image's /var when they are
-# installed, not with updates: have systemd-tmpfiles make the directories that
-# packages expect there, from the linter's list of those that no package's own
-# tmpfiles.d has. Podman mounts .containerenv, secrets and
-# systemd/resolve/stub-resolv.conf (where /etc/resolv.conf links to) in /run
-# itself: those can't be removed.
+# Clean up what the build left in /run, /tmp and /var, except what Podman mounts
+# in /run (.containerenv, secrets, systemd/resolve/stub-resolv.conf).
+# Updates don't change a machine's /var, so have systemd-tmpfiles make the
+# directories packages expect there: those the linter lists as missing from
+# tmpfiles.d.
 RUN find /run /tmp -mindepth 1 -maxdepth 1 ! -name .containerenv ! -name secrets \
       ! -path /run/systemd -exec rm -rf {} + && \
     find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} + && \

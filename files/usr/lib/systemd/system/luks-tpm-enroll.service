@@ -1,0 +1,15 @@
+[Unit]
+Description=Let the TPM unlock the encrypted disks of the root volume
+Documentation=file:///usr/libexec/luks-tpm-enroll
+ConditionSecurity=tpm2
+After=local-fs.target tpm2.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Reach root's user keyring, where the typed passphrase is.
+KeyringMode=shared
+ExecStart=/usr/libexec/luks-tpm-enroll
+
+[Install]
+WantedBy=multi-user.target

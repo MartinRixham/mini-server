@@ -1,6 +1,27 @@
 # mini-server
 Mini server config.
 
+## Disk encryption
+
+The installer encrypts every disk of the root volume (the OS, `/var` and
+`/home`) with LUKS. It asks for a passphrase when it starts: keep it somewhere
+safe, such as a password manager.
+
+The first boot asks for the passphrase on the console. `luks-tpm-enroll.service`
+then has the machine's TPM unlock the disks, so later boots, the nightly update's
+included, need nobody. The passphrase keeps working. If the TPM can't unlock the
+disks (it was cleared, or the disks were moved to another machine), the boot waits
+for the passphrase, and typing it sets up the TPM again. A machine without a TPM 2.0
+asks at every boot, and so is down after a nightly update until someone answers.
+
+This protects the data on a disk that is lost, sold or sent in for repair. It
+does not protect against someone who takes the whole machine: it unlocks itself,
+and `/boot` is neither encrypted nor verified, so they can change what it starts.
+
+To see whether the TPM can unlock the disks, run
+`systemctl status luks-tpm-enroll.service`. Machines installed before this was
+added are not encrypted and keep working: reinstall them to encrypt them.
+
 ## Automatic rollback
 
 Machines install updates and reboot into them every night. Firmware and

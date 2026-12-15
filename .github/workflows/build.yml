@@ -131,7 +131,9 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf xorriso cpio
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm xorriso cpio
+          # Ubuntu's AppArmor profile only lets swtpm talk to libvirt's VMs.
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
           tests/install-test.sh output/bootiso/install.iso "$IMAGE:latest"
 

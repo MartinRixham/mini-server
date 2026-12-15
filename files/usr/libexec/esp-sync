@@ -27,10 +27,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The disks of the root volume: those with a partition carrying its UUID.
+# The disks that device $1 is on, through LUKS if it is encrypted.
+disks_of() {
+  lsblk -nsrpo NAME,TYPE "$1" | awk '$2 == "disk" {print $1}'
+}
+
+# The disks of the root volume: those under a device carrying its UUID.
 root_dev=$(findmnt -nvfo SOURCE /sysroot)
 root_uuid=$(lsblk -ndo UUID "$root_dev")
-mapfile -t disks < <(lsblk -nrpo PKNAME,UUID | awk -v u="$root_uuid" '$2 == u {print $1}' | sort -u)
+mapfile -t disks < <(
+  lsblk -nrpo NAME,UUID | awk -v u="$root_uuid" '$2 == u {print $1}' |
+    while read -r dev; do disks_of "$dev"; done | sort -u)
 
 # The ESP bootupd maintains.
 if mountpoint -q /boot/efi; then
@@ -41,7 +48,7 @@ else
   # /boot/efi (and leave it mounted): it holds greenboot's boot counter
   # (EFI/fedora/grubenv, which /boot/grub2/grubenv links to) that GRUB uses
   # when the firmware starts it from that disk, and bootupd then updates it.
-  src_dev=$(esp_on "$(lsblk -ndpo PKNAME "$root_dev")")
+  src_dev=$(esp_on "$(disks_of "$root_dev")")
   [ -n "$src_dev" ] || { echo "no ESP on the disk of $root_dev" >&2; exit 1; }
   src=/boot/efi
   mount -t vfat -o umask=077,shortname=winnt "$src_dev" "$src"
