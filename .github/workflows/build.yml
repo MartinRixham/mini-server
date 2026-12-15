@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The ISO build needs several GB; the default runner is tight on space.
       - name: Free disk space
@@ -178,7 +178,7 @@ jobs:
 
       - name: Upload ISO
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mini-server-iso
           path: output/bootiso/install.iso

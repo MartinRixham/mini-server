@@ -19,6 +19,10 @@ FROM quay.io/fedora/fedora-bootc:45
 # rpm-ostree-countme only reports to Fedora's usage statistics, and leaves the
 # system 'degraded' when it can't reach the mirrors. Mask its timer: Fedora's
 # presets would enable it again at the first boot if it were just disabled.
+# multipathd-queueing.service fails at every shutdown unless multipathd runs,
+# which it doesn't without an /etc/multipath.conf: mask it.
+# systemd-tmpfiles expects /usr/local/sbin, which the base image doesn't have,
+# and can't make it on a machine, where /usr is read-only.
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
@@ -29,7 +33,8 @@ RUN dnf -y group install --exclude=gnome-boxes \
       PackageKit-command-not-found && \
     dnf clean all && \
     systemctl set-default graphical.target && \
-    systemctl mask rpm-ostree-countme.timer
+    systemctl mask rpm-ostree-countme.timer multipathd-queueing.service && \
+    mkdir -p /usr/local/sbin
 
 # Keep booting when one disk of the RAID1 btrfs root dies (see the installer
 # kickstart in installer/install.ks): rootflags=degraded, plus a dracut module that
@@ -135,4 +140,15 @@ RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
     printf '\n%s\n' '. /run/host/etc/profile.d/home-path.sh' \
       >> /usr/share/toolbox-terminal/prompt.sh
 
-RUN bootc container lint
+# Clean up what the build left in /run, /tmp and /var (logs, caches; all of it
+# is made again when needed). Machines only get the image's /var when they are
+# installed, not with updates: have systemd-tmpfiles make the directories that
+# packages expect there, from the linter's list of those that no package's own
+# tmpfiles.d has. Podman mounts .containerenv and secrets in /run itself.
+RUN find /run /tmp -mindepth 1 -maxdepth 1 ! -name .containerenv ! -name secrets \
+      -exec rm -rf {} + && \
+    rm -rf /var/cache/libdnf5 /var/lib/dnf/repos && \
+    find /var/cache /var/log /var/account -type f -delete && \
+    bootc container lint --no-truncate 2>&1 | \
+      sed -n 's|^  \(d /var/.*\)|\1|p' > /usr/lib/tmpfiles.d/mini-server-var.conf && \
+    bootc container lint
