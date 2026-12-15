@@ -7,20 +7,31 @@ The installer encrypts every disk of the root volume (the OS, `/var` and
 `/home`) with LUKS. It asks for a passphrase when it starts: keep it somewhere
 safe, such as a password manager.
 
-The first boot asks for the passphrase on the console. `luks-tpm-enroll.service`
-then has the machine's TPM unlock the disks, so later boots, the nightly update's
-included, need nobody. The passphrase keeps working. If the TPM can't unlock the
-disks (it was cleared, or the disks were moved to another machine), the boot waits
-for the passphrase, and typing it sets up the TPM again. A machine without a TPM 2.0
-asks at every boot, and so is down after a nightly update until someone answers.
+Every boot waits for the passphrase on the console, with one exception: the reboot
+of the nightly update. Just before it, the machine's TPM is given a key to the
+disks, and once the updated system passes its health check (below) that key is
+removed. So updates and rollbacks need nobody, but **after a power cut, a crash or
+a reboot by hand the server is down until someone types the passphrase**.
 
-This protects the data on a disk that is lost, sold or sent in for repair. It
-does not protect against someone who takes the whole machine: it unlocks itself,
-and `/boot` is neither encrypted nor verified, so they can change what it starts.
+To reboot by hand without typing it:
 
-To see whether the TPM can unlock the disks, run
-`systemctl status luks-tpm-enroll.service`. Machines installed before this was
-added are not encrypted and keep working: reinstall them to encrypt them.
+```sh
+sudo /usr/libexec/luks-unattended arm && sudo systemctl reboot
+```
+
+This protects the data on a disk that is lost, sold or sent in for repair, and on a
+whole machine that was unplugged and taken away. It does not protect:
+
+- a machine that is running: the disks are unlocked;
+- a machine taken in the minutes between an update's reboot and its health check;
+- against someone who changes `/boot`, which is neither encrypted nor verified, to
+  record the passphrase, and puts the machine back.
+
+A machine without a TPM 2.0 downloads updates but doesn't reboot into them: they are
+applied when someone reboots it. The same goes if
+`systemctl status luks-unattended-setup.service` shows a failure; it says how to fix
+it. Machines installed before this was added are not encrypted and keep working:
+reinstall them to encrypt them.
 
 ## Automatic rollback
 

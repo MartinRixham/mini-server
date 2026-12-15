@@ -8,8 +8,9 @@
 # with a test-only kickstart (added to the initrd) that %includes the ISO's
 # real kickstart (which sets up partitioning) and then adds the answers a
 # person would give: an encryption passphrase, lock root with an SSH key, power off.
-# The first boot is given the passphrase on the serial console. From then on the
-# VM's TPM (emulated by swtpm) has to unlock the disks.
+# The passphrase is typed on the serial console each time a VM is started. The
+# reboots for updates have to do without: the VM's TPM (emulated by swtpm) unlocks
+# the disks.
 # Networking is deliberately left unset: the image must bring the NIC up on
 # its own.
 #
@@ -222,10 +223,11 @@ vm() {
     root@127.0.0.1 "$@"
 }
 # asks_passphrase LOG: whether the disks' passphrase was asked for.
-asks_passphrase() { grep -aqi 'enter passphrase for disk' "$1"; }
+asks_passphrase() { [ "$(count_prompts "$1")" -gt 0 ]; }
+count_prompts() { grep -aci 'enter passphrase for disk' "$1" || true; }
 # type_passphrase LOG: wait until the passphrase is asked for, and type it.
-# Be slow: the initrd must not take a locked disk for a missing one, which it
-# does with disks that don't show up within 30s.
+# With slow_typing=1, take longer than the 30s the initrd gives disks to show up:
+# it must not take a locked disk for a missing one.
 type_passphrase() {
   local deadline=$((SECONDS + BOOT_TIMEOUT))
   until asks_passphrase "$1"; do
@@ -233,8 +235,8 @@ type_passphrase() {
     [ "$SECONDS" -lt "$deadline" ] || fail "the passphrase was not asked for within ${BOOT_TIMEOUT}s"
     sleep 1
   done
-  echo "asked for the passphrase: typing it in 60s"
-  sleep 60
+  echo "asked for the passphrase"
+  sleep $((${slow_typing:-0} ? 60 : 3))
   python3 - "$vm_files/serial.sock" "$passphrase" <<'EOF2'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX)
@@ -244,8 +246,6 @@ time.sleep(1)
 EOF2
 }
 # boot_vm LOG_NAME QEMU_DISK_ARGS...: boot the installed system, wait for SSH.
-# With first_boot=1 the passphrase has to be typed, otherwise the TPM has to
-# unlock the disks.
 boot_vm() {
   local name=$1; shift
   local log=$LOG_DIR/$name.log
@@ -262,27 +262,30 @@ boot_vm() {
     -chardev "socket,id=serial,path=$vm_files/serial.sock,server=on,wait=off,logfile=$log" \
     -serial chardev:serial &
   qemu_pid=$!
-  [ -z "${first_boot:-}" ] || type_passphrase "$log"
+  type_passphrase "$log"
   local deadline=$((SECONDS + BOOT_TIMEOUT)) ssh_err
   until ssh_err=$(vm true 2>&1); do
     kill -0 "$qemu_pid" 2>/dev/null || fail "VM exited while booting"
-    [ -n "${first_boot:-}" ] || ! asks_passphrase "$log" ||
-      fail "the TPM did not unlock the disks: the passphrase was asked for"
     [ "$SECONDS" -lt "$deadline" ] ||
       fail "no SSH within ${BOOT_TIMEOUT}s of boot; last ssh error: ${ssh_err:-<none>}"
     sleep 10
   done
   echo "SSH is up"
 }
+# A shutdown takes seconds. If something keeps the encrypted disks in use, dracut
+# tries to close them for 7 minutes (see dracut module 91shutdown-mounts).
 shutdown_vm() {
+  local start=$SECONDS
   vm systemctl poweroff || true
   wait "$qemu_pid" || true
   qemu_pid=
   stop_stream
+  echo "the shutdown took $((SECONDS - start))s"
+  [ $((SECONDS - start)) -lt 120 ] || fail "the shutdown took $((SECONDS - start))s"
 }
 
 log "Booting the installed disks (serial log: $LOG_DIR/boot.log)"
-first_boot=1 boot_vm boot "${disk1[@]}" "${disk2[@]}"
+slow_typing=1 boot_vm boot "${disk1[@]}" "${disk2[@]}"
 
 log "Checking the installed system"
 state=$(vm systemctl is-system-running --wait || true)
@@ -301,11 +304,11 @@ profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 
 [ "$profiles" = "Data=RAID1 Metadata=RAID1 " ] || fail "btrfs profiles are '$profiles', expected RAID1 data and metadata"
 echo "root is a RAID1 btrfs volume across both disks"
 
-# Every member of the root is on LUKS, and the TPM was set up to unlock it when
-# the passphrase was typed. The scenarios below boot with only the TPM.
+# Every member of the root is on LUKS. The slots: the passphrase and the key for
+# unattended updates, but no TPM.
 vm lsblk -o NAME,TYPE,FSTYPE,MOUNTPOINTS
 vm cat /etc/crypttab /proc/cmdline
-vm bash -s <<'EOF2' || fail "the root is not encrypted on both disks, with the TPM and the passphrase"
+vm bash -s <<'EOF2' || fail "the root is not encrypted on both disks, or has the wrong keys"
 set -eu
 members=$(btrfs filesystem show --raw /sysroot | awk '$1 == "devid" {print $NF}')
 [ "$(echo "$members" | wc -l)" = 2 ]
@@ -315,15 +318,44 @@ for member in $members; do
   disk=$(lsblk -nsrpo NAME,FSTYPE "$member" | awk '$2 == "crypto_LUKS" {print $1}')
   slots=$(systemd-cryptenroll "$disk")
   echo "$disk:"; echo "$slots"
-  [ "$(echo "$slots" | grep -cw tpm2)" = 1 ]
-  [ "$(echo "$slots" | grep -cw password)" = 1 ]
+  [ "$(echo "$slots" | grep -cw password)" = 2 ]
+  ! echo "$slots" | grep -w tpm2
 done
-systemctl is-active --quiet luks-tpm-enroll.service
+[ "$(stat -c %U:%a /var/lib/luks-unattended/key)" = root:600 ]
+systemctl is-active luks-unattended-setup.service luks-unattended-disarm.service
 EOF2
 if grep -aq 'mounting it degraded' "$LOG_DIR/boot.log"; then
   fail "the root was mounted degraded while the passphrase was being typed"
 fi
-echo "the root is encrypted on both disks and the TPM can unlock it"
+echo "the root is encrypted on both disks"
+
+# The nightly update's reboot, here as if for new firmware: nobody types the
+# passphrase, and afterwards the TPM can't unlock the disks any more.
+[ "$(vm systemctl show -P ExecStart bootc-fetch-apply-updates.service | grep -o 'argv\[\]=[^;]*' | tr -d '\n')" = \
+  'argv[]=/usr/bin/bootc upgrade --quiet argv[]=/usr/libexec/update-reboot ' ] ||
+  fail "the nightly update does not end with update-reboot"
+tpm_locked() {
+  vm 'systemctl is-active --quiet luks-unattended-disarm.service &&
+    for disk in $(blkid -t TYPE=crypto_LUKS -o device); do
+      ! systemd-cryptenroll "$disk" | grep -w tpm2 || exit 1
+    done'
+}
+old_boot=$(vm cat /proc/sys/kernel/random/boot_id)
+prompts=$(count_prompts "$LOG_DIR/boot.log")
+start=$SECONDS
+vm 'touch /run/firmware-update-reboot && systemd-run -q /usr/libexec/update-reboot'
+deadline=$((SECONDS + BOOT_TIMEOUT))
+until boot=$(vm cat /proc/sys/kernel/random/boot_id 2>/dev/null) && [ "$boot" != "$old_boot" ]; do
+  [ "$(count_prompts "$LOG_DIR/boot.log")" = "$prompts" ] ||
+    fail "the update's reboot asked for the passphrase"
+  [ "$SECONDS" -lt "$deadline" ] || fail "the VM did not reboot for an update within ${BOOT_TIMEOUT}s"
+  sleep 5
+done
+state=$(vm systemctl is-system-running --wait || true)
+[ "$state" = running ] || { vm systemctl --failed --no-pager || true; fail "system is '$state' after the update's reboot"; }
+tpm_locked || fail "the TPM can still unlock the disks after the update's reboot"
+echo "from reboot to a healthy system: $((SECONDS - start))s"
+echo "an update reboots without the passphrase, and then the disks need it again"
 
 vm cat /proc/mdstat || true
 # The md device shows as type raid1 with a partition on each disk under it.
@@ -547,6 +579,8 @@ test_rollback() {
   old_boot=$(vm cat /proc/sys/kernel/random/boot_id)
   failed_before=$(count_log "$failure")
   boots_before=$(count_log 'Linux version [0-9]')
+  # As update-reboot does. No passphrase is typed until the rollback is done.
+  vm /usr/libexec/luks-unattended arm || fail "could not prepare the unattended reboot"
   vm systemctl reboot || true
   # The VM reboots by itself until the rollback: wait for a later boot of the
   # installed image whose health check passed (boot-complete.target comes after
@@ -572,6 +606,8 @@ test_rollback() {
   if grep -aq 'diskfilter writes are not supported' "$LOG_DIR/boot.log"; then
     fail "GRUB tried to write to the md /boot (diskfilter writes are not supported)"
   fi
+  vm systemctl is-system-running --wait || true
+  tpm_locked || fail "the TPM can still unlock the disks after the rollback"
   vm bootc status
   vm grub2-editenv - list
   if vm grub2-editenv - list | grep -q '^boot_counter='; then

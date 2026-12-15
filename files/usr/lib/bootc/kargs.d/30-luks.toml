@@ -2,7 +2,9 @@
 # The initrd is the same on every machine, so it has no crypttab: the installer
 # names the disks on the kernel command line (rd.luks.uuid), and these are the
 # options for them. Does nothing on machines installed without encryption.
-# - tpm2-device=auto: unlock with the TPM; ask for the passphrase if that fails.
+# - tpm2-device=auto: unlock with the TPM when it has a key, which is only for the
+#   reboot of an update (/usr/libexec/luks-unattended). Otherwise ask for the
+#   passphrase.
 # - discard: let fstrim reach SSDs. It shows which blocks are unused to someone
 #   holding the disk.
 # - nofail: don't hold up the boot for a disk that is missing.

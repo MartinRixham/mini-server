@@ -42,8 +42,9 @@ xconfig --startxonboot
 # /home is a subvolume of the btrfs volume, so that snapper can snapshot it
 # (btrfs only snapshots whole subvolumes).
 # Every member of the btrfs volume is encrypted with LUKS. No passphrase is set
-# here, so Anaconda asks for one before it shows its hub. The TPM is set up to
-# unlock the disks at the first boot (/usr/libexec/luks-tpm-enroll in the image).
+# here, so Anaconda asks for one before it shows its hub. Booting takes
+# the passphrase, except after the nightly update (/usr/libexec/luks-unattended in
+# the image).
 # /boot and the ESPs are not encrypted.
 # No swap partition: zram is set up in the image.
 %include /tmp/part.ks

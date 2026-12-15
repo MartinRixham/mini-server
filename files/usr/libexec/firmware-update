@@ -4,10 +4,8 @@
 #
 # Installs every firmware update the LVFS offers for this machine's devices.
 # Some devices update at once; UEFI capsules (system firmware) are only
-# staged on the ESP and applied by the firmware at the next boot. bootc
-# reboots when there is an OS update; when there isn't and a staged update
-# needs a reboot, this leaves /run/firmware-update-reboot for the service to
-# reboot afterwards.
+# staged on the ESP and applied by the firmware at the next boot. If one needs
+# a reboot, this leaves /run/firmware-update-reboot for update-reboot.
 set -uo pipefail
 flag=/run/firmware-update-reboot
 rm -f "$flag"

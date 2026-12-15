@@ -1,0 +1,15 @@
+[Unit]
+Description=Require the passphrase for the encrypted disks again
+Documentation=file:///usr/libexec/luks-unattended
+# Only after greenboot's health check has passed. If it fails and greenboot
+# doesn't reboot, the TPM can unlock the disks until a later boot passes it.
+Requires=boot-complete.target
+After=boot-complete.target luks-unattended-setup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/luks-unattended disarm
+
+[Install]
+WantedBy=multi-user.target

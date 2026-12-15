@@ -1,0 +1,14 @@
+#!/bin/bash
+# The end of the nightly update (bootc-fetch-apply-updates.service): reboot if
+# there is a new OS image, or firmware that needs it (see firmware-update), and
+# let the TPM unlock the disks for that reboot. If it can't, don't reboot: the
+# server would wait for the passphrase. The update is then applied at the next
+# reboot.
+set -uo pipefail
+flag=/run/firmware-update-reboot
+staged=$(bootc status --format=json | jq '.status.staged != null') || exit 1
+[ "$staged" = true ] || [ -e "$flag" ] || { echo "no reboot needed"; exit 0; }
+/usr/libexec/luks-unattended arm ||
+  { echo "<3>not rebooting for the update: the disks could not be unlocked" >&2; exit 1; }
+rm -f "$flag"
+systemctl reboot

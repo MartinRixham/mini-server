@@ -1,0 +1,15 @@
+[Unit]
+Description=Prepare unlocking the encrypted disks for unattended updates
+Documentation=file:///usr/libexec/luks-unattended
+ConditionSecurity=tpm2
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Reach root's user keyring, where the typed passphrase is.
+KeyringMode=shared
+ExecStart=/usr/libexec/luks-unattended setup
+
+[Install]
+WantedBy=multi-user.target

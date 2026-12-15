@@ -1,0 +1,84 @@
+#!/bin/bash
+# One-time unlocking of the LUKS disks of the btrfs root, for the reboot of the
+# nightly update. Every other boot needs the passphrase, so a machine that was
+# unplugged and taken away stays locked.
+#
+#   setup   Add a random key, kept on the encrypted root, that `arm` needs to
+#           change the disks' keys. Adding it takes the passphrase: systemd keeps
+#           a typed one in root's keyring for 2.5 minutes. Runs at every boot.
+#   arm     Let the TPM unlock the disks. Run just before a planned reboot
+#           (/usr/libexec/update-reboot). Does nothing without encryption.
+#   disarm  Stop the TPM unlocking them. Runs once the health check has passed,
+#           not before: an update that fails it reboots up to 3 times, and then
+#           into the previous image.
+#
+# The TPM's key isn't bound to any PCRs (measurements of the firmware and its
+# settings), as the nightly firmware updates change those.
+set -uo pipefail
+key=/var/lib/luks-unattended/key
+
+# The LUKS partitions under the members of the root volume.
+root_uuid=$(findmnt -nvo UUID /sysroot)
+[ -n "$root_uuid" ] || { echo "cannot find the root volume" >&2; exit 1; }
+mapfile -t disks < <(
+  lsblk -nrpo NAME,UUID | awk -v u="$root_uuid" '$2 == u {print $1}' | sort -u |
+    while read -r member; do
+      lsblk -nsrpo NAME,FSTYPE "$member" | awk '$2 == "crypto_LUKS" {print $1}'
+    done | sort -u)
+[ ${#disks[@]} -gt 0 ] || { echo "the root volume is not encrypted"; exit 0; }
+
+key_works() {
+  [ -s "$key" ] && cryptsetup open --test-passphrase --key-file "$key" "$1" 2>/dev/null
+}
+
+setup() {
+  local disk passphrase id status=0 passphrases=()
+  if id=$(keyctl search @u user cryptsetup 2>/dev/null); then
+    # Separated by NUL bytes.
+    mapfile -d '' -t passphrases < <(keyctl pipe "$id")
+  fi
+  if [ ! -s "$key" ]; then
+    mkdir -p -m 700 "${key%/*}"
+    (umask 077 && head -c 64 /dev/urandom > "$key") || return 1
+  fi
+  for disk in "${disks[@]}"; do
+    key_works "$disk" && continue
+    for passphrase in "${passphrases[@]}"; do
+      # The key is random: slow hashing (the default) would add nothing.
+      printf %s "$passphrase" | cryptsetup luksAddKey --batch-mode --key-file - \
+        --pbkdf pbkdf2 --pbkdf-force-iterations 1000 "$disk" "$key" && break
+    done
+    key_works "$disk" && continue
+    echo "<3>$disk has no key for unattended updates: they won't reboot. To add it, run:" >&2
+    echo "<3>  cryptsetup luksAddKey $disk $key" >&2
+    status=1
+  done
+  return $status
+}
+
+disarm() {
+  local disk status=0
+  for disk in "${disks[@]}"; do
+    systemd-cryptenroll "$disk" | awk '$2 == "tpm2" {found = 1} END {exit !found}' || continue
+    systemd-cryptenroll --wipe-slot=tpm2 "$disk" || status=1
+  done
+  [ $status = 0 ] && echo "the next boot needs the passphrase"
+  return $status
+}
+
+arm() {
+  local disk
+  for disk in "${disks[@]}"; do
+    systemd-cryptenroll --unlock-key-file="$key" --tpm2-device=auto --tpm2-pcrs= \
+      --wipe-slot=tpm2 "$disk" && continue
+    echo "cannot let the TPM unlock $disk" >&2
+    disarm
+    return 1
+  done
+  echo "the TPM unlocks the disks until a boot passes its health check"
+}
+
+case ${1:-} in
+  setup | arm | disarm) "$1" ;;
+  *) echo "usage: $0 setup|arm|disarm" >&2; exit 2 ;;
+esac

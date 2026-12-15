@@ -33,11 +33,13 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # (rd.md.uuid), so such a boot takes that long. disk-health.timer reports the
 # missing disk.
 #
-# Encryption: the root disks use LUKS (installer/install.ks). The TPM unlocks them
-# (kargs.d/30-luks.toml), so the nightly reboot needs nobody; the passphrase is the
-# fallback. luks-tpm-enroll.service sets up the TPM when the passphrase was typed.
+# Encryption: the root disks use LUKS (installer/install.ks). Booting takes the
+# passphrase, except for the nightly update's reboot: update-reboot gives the TPM a
+# key to the disks, and luks-unattended-disarm.service removes it once the new boot
+# is healthy (see files/usr/libexec/luks-unattended).
 #
-# Initramfs: rebuilt to add that module. dracut copies /root, a link to
+# Initramfs: rebuilt to add that module, and 91shutdown-mounts, which lets the
+# encrypted disks be closed at shutdown. dracut copies /root, a link to
 # /var/roothome, which doesn't exist in the build. dracut-shutdown.service unpacks
 # the initramfs at shutdown to detach the root disks, but looks for it as
 # "initrd", so link that name.
@@ -69,8 +71,9 @@ RUN kver=$(ls /usr/lib/modules) && \
     mkdir -p "$(realpath -m /root)" && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
     ln -s initramfs.img "/usr/lib/modules/$kver/initrd" && \
-    systemctl enable disk-health.timer esp-sync.service luks-tpm-enroll.service \
-      greenboot-healthcheck.service snapper-timeline.timer snapper-cleanup.timer && \
+    systemctl enable disk-health.timer esp-sync.service luks-unattended-setup.service \
+      luks-unattended-disarm.service greenboot-healthcheck.service \
+      snapper-timeline.timer snapper-cleanup.timer && \
     sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
       /usr/share/snapper/config-templates/default > /etc/snapper/configs/home && \
     grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
