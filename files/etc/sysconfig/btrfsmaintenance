@@ -1,0 +1,35 @@
+# btrfs maintenance schedule (see /usr/share/btrfsmaintenance). The periods are
+# systemd calendar times. btrfsmaintenance-refresh turns them into timers: in
+# the image build, and on a machine when this file is changed there.
+#
+# /var, because / is an overlay and /sysroot is read-only. Both jobs work on the
+# whole filesystem, /home included. They start after the nightly update, which
+# reboots between 4 and 6 am UTC (see bootc-fetch-apply-updates.timer.d).
+
+# Scrub: read everything, and repair what is damaged from the other disk.
+# The first Saturday of the month.
+BTRFS_SCRUB_MOUNTPOINTS="/var"
+BTRFS_SCRUB_PERIOD="Sat *-*-01..07 06:00:00 UTC"
+BTRFS_SCRUB_PRIORITY="idle"
+BTRFS_SCRUB_READ_ONLY="false"
+
+# Balance: pack together chunks that are nearly empty (at most this % used), so
+# that their space can be used for something else. Every Sunday.
+BTRFS_BALANCE_MOUNTPOINTS="/var"
+BTRFS_BALANCE_PERIOD="Sun *-*-* 06:00:00 UTC"
+BTRFS_BALANCE_DUSAGE="5 10"
+BTRFS_BALANCE_MUSAGE="5"
+
+# No defragmentation: it would make separate copies of files that are shared
+# with the snapshots, and so use more space.
+BTRFS_DEFRAG_PATHS=""
+BTRFS_DEFRAG_PERIOD="none"
+BTRFS_DEFRAG_MIN_SIZE="+1M"
+
+# Fedora's weekly fstrim.timer does this.
+BTRFS_TRIM_MOUNTPOINTS="/var"
+BTRFS_TRIM_PERIOD="none"
+
+# Wait for each other instead of running at the same time.
+BTRFS_ALLOW_CONCURRENCY="false"
+BTRFS_LOG_OUTPUT="stdout"

@@ -22,7 +22,8 @@ FROM quay.io/fedora/fedora-bootc:45
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
-      libvirt-daemon-config-network snapper btrfs-assistant && \
+      libvirt-daemon-config-network snapper btrfs-assistant \
+      btrfsmaintenance && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog gnome-software-rpm-ostree \
       PackageKit-command-not-found && \
@@ -51,6 +52,11 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # subvolume that needs. The OS itself needs no snapshots: bootc keeps the
 # previous image. Btrfs Assistant is a graphical way to browse and restore them.
 #
+# btrfs maintenance: a monthly scrub and a weekly balance, scheduled in
+# files/etc/sysconfig/btrfsmaintenance. btrfsmaintenance-refresh-cron.sh makes
+# the timers from that file; it hides errors, so check them. The .path unit runs
+# it again when the file is changed on a machine.
+#
 # Automatic rollback of a bad update (greenboot, installed above): when bootc
 # stages a new image, a boot counter is set in GRUB's environment
 # (files/usr/lib/systemd/system/greenboot-set-rollback-trigger.service.d).
@@ -72,7 +78,12 @@ RUN kver=$(ls /usr/lib/modules) && \
     sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
       /usr/share/snapper/config-templates/default > /etc/snapper/configs/home && \
     grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
-    grep -qx 'TIMELINE_CREATE="yes"' /etc/snapper/configs/home
+    grep -qx 'TIMELINE_CREATE="yes"' /etc/snapper/configs/home && \
+    /usr/share/btrfsmaintenance/btrfsmaintenance-refresh-cron.sh systemd-timer && \
+    systemctl enable btrfsmaintenance-refresh.path && \
+    systemctl is-enabled btrfs-scrub.timer btrfs-balance.timer && \
+    grep -qx 'OnCalendar=Sat .*' /etc/systemd/system/btrfs-scrub.timer.d/schedule.conf && \
+    grep -qx 'OnCalendar=Sun .*' /etc/systemd/system/btrfs-balance.timer.d/schedule.conf
 
 # Users' containers (toolboxes included) are stored in /var/lib/user-containers
 # instead of their home directories, so the snapshots above don't keep deleted

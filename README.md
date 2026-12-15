@@ -55,6 +55,21 @@ doesn't delete it.
 This needs `/home` to be a btrfs subvolume, which the installer creates.
 Machines installed before this was added take no snapshots: reinstall them.
 
+## btrfs maintenance
+
+Two jobs look after the disks, after the nightly update:
+
+- On the first Saturday of the month, a scrub reads everything and repairs
+  damaged data from the other disk. If it finds errors, `disk-health.service`
+  fails and the problem is shown at SSH login.
+- Every Sunday, a balance frees up chunks of the disk that are nearly empty. It
+  is skipped while `disk-health.service` reports a problem.
+
+Fedora's `fstrim.timer` trims SSDs weekly, and snapper deletes old snapshots
+every hour. To see what happened on a machine, run
+`sudo btrfs scrub status /var` and `journalctl -u btrfs-scrub -u btrfs-balance`.
+The schedule is in `files/etc/sysconfig/btrfsmaintenance`.
+
 ## Signed images
 
 CI signs every image it pushes, and installed machines only accept updates

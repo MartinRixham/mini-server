@@ -347,6 +347,25 @@ vm 'grep -qx "keep me" /var/home/.snapshots/*/snapshot/install-test/file' ||
 vm systemctl start snapper-cleanup.service || fail "snapper-cleanup.service failed"
 echo "home directories are snapshotted"
 
+# btrfs maintenance: the timers have our schedule, and the jobs do their work.
+# The scripts always exit 0, even when they skip the filesystem: check the results.
+for job in "btrfs-scrub Sat" "btrfs-balance Sun"; do
+  read -r unit day <<<"$job"
+  vm systemctl is-active --quiet "$unit.timer" || fail "$unit.timer is not running"
+  vm systemctl show -P TimersCalendar "$unit.timer" | grep -q "OnCalendar=$day " ||
+    fail "$unit.timer does not have the schedule from /etc/sysconfig/btrfsmaintenance"
+  # --wait: these services count as started before they are done.
+  vm systemctl start --wait "$unit.service" || fail "$unit.service failed"
+  vm journalctl --sync
+  vm journalctl -b -u "$unit.service" --no-pager
+done
+scrub=$(vm btrfs scrub status /var)
+grep -Eq '^Status: +finished' <<<"$scrub" && grep -q 'no errors found' <<<"$scrub" ||
+  fail "the scrub did not finish without errors: $scrub"
+balances=$(vm journalctl -b -u btrfs-balance.service -o cat --no-pager | grep -c '^Done, had to relocate' || true)
+[ "$balances" = 5 ] || fail "$balances of the 5 balance steps succeeded"
+echo "btrfs scrub and balance work"
+
 # Users' containers are stored outside /home, so they are not in its snapshots.
 # Log in as a new user: that is what makes their storage directory.
 vm 'useradd -m container-test && cd /home/container-test &&
