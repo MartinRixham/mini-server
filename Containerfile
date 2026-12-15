@@ -37,6 +37,10 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # disks. The /boot md mirror is started degraded by mdadm's own last-resort
 # timer. disk-health.timer then reports the missing disk.
 # The initramfs ships prebuilt in the image, so rebuild it to add the module.
+# dracut copies /root, a link to /var/roothome, which only exists once booted.
+# At shutdown dracut-shutdown.service unpacks the initramfs again, to detach the
+# root disks from there. It doesn't know bootc's name for it (initramfs.img), so
+# link the name it looks for.
 # Every disk has its own EFI system partition: esp-sync.service copies the one
 # bootupd updates to the others at every boot (see files/usr/libexec/esp-sync).
 # Nightly, bootc-fetch-apply-updates.service also installs firmware and Flatpak
@@ -72,7 +76,9 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # hardware watchdog (system.conf.d/50-watchdog.conf).
 COPY files/ /
 RUN kver=$(ls /usr/lib/modules) && \
+    mkdir -p "$(realpath -m /root)" && \
     DRACUT_NO_XATTR=1 dracut --force "/usr/lib/modules/$kver/initramfs.img" "$kver" && \
+    ln -s initramfs.img "/usr/lib/modules/$kver/initrd" && \
     systemctl enable disk-health.timer esp-sync.service greenboot-healthcheck.service \
       snapper-timeline.timer snapper-cleanup.timer && \
     sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
