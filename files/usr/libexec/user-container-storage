@@ -10,5 +10,5 @@ uid=$1
 dir=/var/lib/user-containers/$uid
 # -Z: with the SELinux label from file_contexts.local.
 mkdir -p -Z -m 700 "$dir"
-# "UID:" is the user's own group too.
-chown "$uid:" "$dir"
+# The user's own group too. (chown doesn't take "UID:" with a numeric ID.)
+chown "$uid:$(id -g "$uid")" "$dir"
