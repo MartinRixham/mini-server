@@ -1,0 +1,14 @@
+#!/bin/bash
+# Make the directory for the containers of the user with ID $1 (see
+# /usr/share/containers/storage.rootless.conf.d/10-user-containers.conf).
+# Users can't make it themselves: if they could, they could make each other's.
+set -euo pipefail
+
+uid=$1
+# Only people: not root, system users or gdm's login screen.
+[ "$uid" -ge 1000 ] && [ "$uid" -le 60000 ] || exit 0
+dir=/var/lib/user-containers/$uid
+# -Z: with the SELinux label from file_contexts.local.
+mkdir -p -Z -m 700 "$dir"
+# "UID:" is the user's own group too.
+chown "$uid:" "$dir"

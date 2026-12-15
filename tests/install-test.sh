@@ -347,6 +347,35 @@ vm 'grep -qx "keep me" /var/home/.snapshots/*/snapshot/install-test/file' ||
 vm systemctl start snapper-cleanup.service || fail "snapper-cleanup.service failed"
 echo "home directories are snapshotted"
 
+# Users' containers are stored outside /home, so they are not in its snapshots.
+# Log in as a new user: that is what makes their storage directory.
+vm 'useradd -m container-test && cd /home/container-test &&
+  install -d -m 700 -o container-test -g container-test .ssh &&
+  cat > .ssh/authorized_keys && restorecon -R .ssh' < "$work/id.pub" ||
+  fail "could not add a test user"
+# A small image made from the machine's own bash, to not need the network. The
+# volume checks that the SELinux labels let containers write to their storage.
+ssh -i "$ssh_key" -p "$port" -o BatchMode=yes -o LogLevel=ERROR \
+  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  container-test@127.0.0.1 bash -s <<'EOF2' || fail "a user cannot run containers from /var/lib/user-containers"
+set -euo pipefail
+dir=/var/lib/user-containers/$(id -u)
+ls -ldZ "$dir"
+[ "$(stat -c %U:%G:%a "$dir")" = container-test:container-test:700 ]
+[ "$(podman info --format '{{.Store.GraphRoot}}')" = "$dir" ]
+tar -ch /usr/bin/bash $(ldd /usr/bin/bash | grep -o '/[^ ]*') 2>/dev/null |
+  podman import -q - container-test
+podman run --rm --network none -v container-test:/data container-test \
+  /usr/bin/bash -c 'echo hello > /data/file'
+[ "$(cat "$dir/volumes/container-test/_data/file")" = hello ]
+ls -Z "$dir"
+[ ! -e ~/.local/share/containers/storage ]
+EOF2
+labels=$(vm restorecon -Rnv /var/lib/user-containers)
+[ -z "$labels" ] || fail "/var/lib/user-containers has wrong SELinux labels: $labels"
+vm loginctl terminate-user container-test || true
+echo "users' containers are stored outside /home"
+
 # greenboot: the health check passed, failed boots reboot, GRUB counts boots.
 vm systemctl is-active --quiet greenboot-healthcheck.service boot-complete.target ||
   { vm journalctl -b -u greenboot-healthcheck.service --no-pager || true

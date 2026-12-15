@@ -74,6 +74,16 @@ RUN kver=$(ls /usr/lib/modules) && \
     grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
     grep -qx 'TIMELINE_CREATE="yes"' /etc/snapper/configs/home
 
+# Users' containers (toolboxes included) are stored in /var/lib/user-containers
+# instead of their home directories, so the snapshots above don't keep deleted
+# ones for years (files/usr/share/containers/storage.rootless.conf.d). Their
+# SELinux labels are in files/etc/selinux/targeted/contexts/files. semanage
+# writes that file again from its own copy when someone uses it on a machine, so
+# put them there too. (semanage itself can't change the policy in a build.)
+RUN install -m 600 /etc/selinux/targeted/contexts/files/file_contexts.local \
+      /etc/selinux/targeted/active/file_contexts.local && \
+    matchpathcon -n /var/lib/user-containers/1000/overlay | grep -q :container_ro_file_t:
+
 # Verified updates: bootc only accepts a server image signed with the key whose
 # public half is files/etc/pki/containers/mini-server.pub (CI signs every push;
 # the installer has bootc enforce this policy, see installer/install.ks).

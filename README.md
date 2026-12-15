@@ -47,6 +47,11 @@ overwritten file, but they are not a backup. Deleting a big file only frees its
 space once the last snapshot that holds it is gone; to free it sooner, run
 `sudo snapper -c home delete NUMBER`.
 
+Containers and images made by users, toolboxes included, are not in the
+snapshots: they are in `/var/lib/user-containers/UID` instead of the home
+directory. The directory is made when the user logs in, and deleting a user
+doesn't delete it.
+
 This needs `/home` to be a btrfs subvolume, which the installer creates.
 Machines installed before this was added take no snapshots: reinstall them.
 
