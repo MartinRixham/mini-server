@@ -144,9 +144,12 @@ RUN rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rpmfission && \
 # is made again when needed). Machines only get the image's /var when they are
 # installed, not with updates: have systemd-tmpfiles make the directories that
 # packages expect there, from the linter's list of those that no package's own
-# tmpfiles.d has. Podman mounts .containerenv and secrets in /run itself.
+# tmpfiles.d has. Podman mounts .containerenv, secrets and
+# systemd/resolve/stub-resolv.conf (where /etc/resolv.conf links to) in /run
+# itself: those can't be removed.
 RUN find /run /tmp -mindepth 1 -maxdepth 1 ! -name .containerenv ! -name secrets \
-      -exec rm -rf {} + && \
+      ! -path /run/systemd -exec rm -rf {} + && \
+    find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} + && \
     rm -rf /var/cache/libdnf5 /var/lib/dnf/repos && \
     find /var/cache /var/log /var/account -type f -delete && \
     bootc container lint --no-truncate 2>&1 | \
