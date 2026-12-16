@@ -11,6 +11,6 @@ depends() {
 }
 
 install() {
-    inst_multiple umount
+    inst_multiple grep sleep umount
     inst_hook shutdown 10 "$moddir/shutdown-mounts.sh"
 }
