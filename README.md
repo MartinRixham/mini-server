@@ -59,14 +59,11 @@ Ollama, which is in the image, starts with it and runs on the integrated GPU. Th
 first start downloads the models set under `[llm]` to `/var/lib/ollama` (several GB).
 
 ```sh
-# 1. Set the email addresses and servers, and password_file = "/run/secrets/smtp-password"
-#    under [email.smtp] and "/run/secrets/imap-password" under [email.imap].
+# 1. Copy the template and set the email addresses, servers and usernames.
 #    Everyone can read this file: don't put passwords in it.
-sudo mkdir -p /etc/indefinite-articles
-sudo podman run --rm --entrypoint cat ghcr.io/martinrixham/indefinite-articles:latest \
-  /etc/indefinite-articles/indefinite-articles.toml |
-  sudo tee /etc/indefinite-articles/indefinite-articles.toml > /dev/null
-sudoedit /etc/indefinite-articles/indefinite-articles.toml
+cd /etc/indefinite-articles
+sudo cp indefinite-articles.toml.example indefinite-articles.toml
+sudoedit indefinite-articles.toml
 
 # 2. The mailbox's passwords, typed without showing them.
 for s in smtp-password imap-password; do

@@ -1,0 +1,68 @@
+# Template for indefinite-articles' config, from its own default with this server's
+# settings filled in. Copy it to indefinite-articles.toml, which lets the service start
+# (see the README), and edit the copy: updates replace this file.
+#
+# After editing the copy:
+#   sudo systemctl restart indefinite-articles
+# Test with:
+#   sudo podman exec indefinite-articles indefinite-articles check --send-test
+#
+# Other settings (ranking, fetching, the LLM) are in defaults.toml in the container. To
+# change one, add it to the copy under the same [section]. To list them:
+#   sudo podman exec indefinite-articles cat /etc/indefinite-articles/defaults.toml
+#
+# Everyone can read the copy: don't put passwords in it.
+
+[general]
+digest_time = "07:00"            # local time, HH:MM
+articles_per_digest = 8
+podcasts_per_digest = 4          # episodes from podcast feeds, listed after the articles;
+                                 # 0 for none (or exclude_categories = ["Podcasts"])
+videos_per_digest = 4            # videos (YouTube, Vimeo...), listed after the episodes; 0 for none
+foreign_per_digest = 4           # articles in other languages, listed after the videos, each with a Google
+                                 # Translate link; 0 for none
+journals_per_digest = 4          # research papers (journals and arXiv), listed last, with a link to a
+                                 # free copy if there is one; 0 for none
+# exclude_categories = ["Sports", "Gaming", "Food & Cooking"]   # skip whole categories
+
+[profile]
+# Starting description of your tastes. The service rewrites its own copy of this
+# as you reply to digests (see `indefinite-articles profile`); editing it here only affects
+# a fresh database.
+interests = """
+I dislike product announcements, celebrity news and listicles.
+"""
+
+[email]
+to = "you@example.com"           # where digests are sent; replies from here are read
+from = "Indefinite Articles <indefinite-articles@example.com>"
+# allowed_senders = ["you@example.com", "you@work.example"]   # default: [to]
+send_acknowledgement = true      # reply with what was understood from your feedback
+debug_info = true                # append diagnostics (feeds, LLM, scores) to each digest
+
+[email.smtp]
+host = "smtp.example.com"
+port = 587
+security = "starttls"            # starttls | ssl | none
+username = "indefinite-articles@example.com"
+password_file = "/run/secrets/smtp-password"   # the podman secret smtp-password
+
+[email.imap]
+# The mailbox that receives your replies (the "from" account above).
+host = "imap.example.com"
+port = 993
+security = "ssl"                 # ssl | starttls | none
+username = "indefinite-articles@example.com"
+password_file = "/run/secrets/imap-password"   # the podman secret imap-password
+folder = "INBOX"
+# processed_folder = "indefinite-articles"   # move handled replies here
+
+# The default feeds are in the container, in /etc/indefinite-articles/feeds.d/.
+# More can be listed here:
+#
+# [[feeds]]
+# name = "My favourite blog"
+# url = "https://example.com/feed.xml"
+# category = "Programming"
+# section = "articles"             # or "podcasts", "videos", "foreign" (other languages) or "journals"
+# max_items = 40
