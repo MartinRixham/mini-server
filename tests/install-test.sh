@@ -445,6 +445,14 @@ vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is 
 vm systemctl start disk-health.service || fail "disk-health reports a problem with both disks present"
 echo "degraded boot is set up and disk-health passes"
 
+# Iotas and a Nextcloud server aren't here: only check that the units are valid and
+# that Cage starts a program without a display.
+vm systemd-analyze verify --man=no iotas-sync@root.service iotas-sync@root.timer ||
+  fail "the iotas-sync units are not valid"
+vm 'dir=$(mktemp -d) && XDG_RUNTIME_DIR=$dir WLR_BACKENDS=headless WLR_RENDERER=pixman \
+  timeout 60 cage -- touch "$dir/ran"; [ -e "$dir/ran" ]' || fail "Cage does not work without a display"
+echo "the iotas-sync units are valid and Cage works without a display"
+
 vm systemctl is-active --quiet cockpit.socket || fail "cockpit.socket is not running"
 vm firewall-cmd --quiet --query-service=cockpit || fail "the firewall blocks Cockpit"
 vm 'curl -ksSf -o /dev/null https://localhost:9090/' || fail "Cockpit does not answer on port 9090"

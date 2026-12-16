@@ -1,0 +1,17 @@
+# Set up per user: see "Iotas notes" in the README.
+[Unit]
+Description=Sync the Iotas notes of %i with Nextcloud
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=%i
+# A Nextcloud app password, from /etc/credstore.encrypted.
+LoadCredentialEncrypted=iotas-sync.%i
+# For Cage's Wayland socket: the user has no /run/user directory when logged out.
+RuntimeDirectory=iotas-sync-%i
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=%t/iotas-sync-%i
+ExecStart=/usr/libexec/iotas-sync %d/iotas-sync.%i
+TimeoutStartSec=15min

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Sync the user's Iotas notes with Nextcloud, without a desktop (iotas-sync@.service):
+# start Iotas in Cage, on a display that isn't there, and stop it once it has synced,
+# which it does when it starts. It uses the server and username set in Iotas, and the
+# password in the file named by $1.
+set -euo pipefail
+app=org.gnome.World.Iotas
+password_file=$1
+[ -s "$password_file" ] || { echo "<3>no password in $password_file" >&2; exit 1; }
+
+# Two copies would write to the same database. An open Iotas syncs by itself.
+user_runtime_dir=/run/user/$(id -u)
+if [ -d "$user_runtime_dir" ] &&
+   XDG_RUNTIME_DIR=$user_runtime_dir flatpak ps --columns=application | grep -qx "$app"; then
+  echo "Iotas is open and syncs by itself: nothing to do"
+  exit 0
+fi
+
+# Draw in software, to not need a GPU or a seat.
+export WLR_BACKENDS=headless WLR_RENDERER=pixman
+
+# Iotas reads its password from the user's keyring, which is locked until they log in
+# to the desktop. Give it another one: a file in the sandbox's own /tmp, which is gone
+# when Iotas stops. The attributes are those Iotas looks its password up by.
+in_sandbox='
+  export SECRET_BACKEND=file SECRET_FILE_TEST_PATH=/tmp/iotas-sync.keyring
+  SECRET_FILE_TEST_PASSWORD=$(cat /proc/sys/kernel/random/uuid)
+  export SECRET_FILE_TEST_PASSWORD GSK_RENDERER=cairo
+  tr -d "\n" | secret-tool store --label=Iotas xdg:schema org.gnome.World.Iotas service nextcloud &&
+    exec iotas < /dev/null'
+
+# What Iotas logs is the only sign of how the sync went. It checks the server's
+# version at the end of the first sync, whether that worked or not.
+result="Iotas did not sync within 5 minutes, or stopped"
+push_failed=
+while IFS= read -r -t 300 line; do
+  printf '%s\n' "$line"
+  case $line in
+    *"password missing"*) result="Iotas did not find its password"; break ;;
+    *"Refresh failed"*) result="Nextcloud is unreachable or refused the password"; break ;;
+    *"Note push failed"*) push_failed=1 ;;
+    *"Running against Nextcloud Notes server"*)
+      result=${push_failed:+"some changed notes could not be sent to Nextcloud"}
+      break ;;
+  esac
+done < <(exec cage -- flatpak run --command=sh "$app" -c "$in_sandbox" < "$password_file" 2>&1)
+cage_pid=$!
+sleep 5 # let it finish writing
+kill "$cage_pid" 2>/dev/null || true
+wait "$cage_pid" || true
+
+[ -z "$result" ] || { echo "<3>$result" >&2; exit 1; }
+echo "synced"

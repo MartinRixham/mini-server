@@ -88,6 +88,28 @@ cp -a /home/.snapshots/NUMBER/snapshot/indefinite-articles /home/
 systemctl start indefinite-articles
 ```
 
+## Iotas notes
+
+`iotas-sync@USER.timer` syncs a user's [Iotas](https://flathub.org/apps/org.gnome.World.Iotas)
+notes with Nextcloud every night at 3 am UTC, without anyone being logged in. It
+starts Iotas on a display that isn't there, in [Cage](https://github.com/cage-kiosk/cage),
+and stops it once it has synced. It does nothing while Iotas is already open.
+Images in notes are still only downloaded when Iotas shows them.
+
+Install Iotas from Flathub and connect it to Nextcloud once. Then, as that user, in a
+shell on the server itself (over SSH or in Cockpit, not in a toolbox):
+
+```sh
+# 1. Create an app password in Nextcloud, under Settings > Security. Run this, paste
+#    the password, then press Enter and Ctrl+D. It is stored encrypted.
+sudo systemd-creds encrypt --with-key=host - /etc/credstore.encrypted/iotas-sync.$USER
+
+# 2. Sync now, to test it, and then every night.
+sudo systemctl start "iotas-sync@$USER.service"
+journalctl -u "iotas-sync@$USER.service" -n 20
+sudo systemctl enable --now "iotas-sync@$USER.timer"
+```
+
 ## Cockpit
 
 [Cockpit](https://cockpit-project.org), a web console for the server, is at
