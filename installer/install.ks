@@ -113,11 +113,14 @@ cat /tmp/part.ks
 # it copies /boot/efi to them. /boot/efi itself is on the first disk only, so
 # it is nofail: with that disk gone the system boots without it, and esp-sync
 # mounts the ESP of a disk that is there at /boot/efi instead.
+# /home is a symlink to /var/home. systemd resolves it, but Cockpit compares the
+# paths as they are and warns that the mount will move on the next boot.
 %post --erroronfail
 set -e
 awk '
   $2 == "/" || $2 ~ /^\/boot\/efi[0-9]+$/ { next }
   $2 == "/boot/efi" { $4 = $4 ",nofail,x-systemd.device-timeout=10s" }
+  $2 == "/home" { $2 = "/var/home" }
   { print }
 ' /etc/fstab > /etc/fstab.new
 mv /etc/fstab.new /etc/fstab

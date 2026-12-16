@@ -475,6 +475,10 @@ echo "Cockpit is running"
 # job takes a snapshot of it.
 home=$(vm findmnt -no FSTYPE,FSROOT /var/home || true)
 [ "$(echo $home)" = "btrfs /home" ] || fail "/var/home is not the btrfs subvolume 'home' (findmnt: $home)"
+# Cockpit warns about the mount if fstab has it at /home, the symlink.
+# (findmnt --fstab resolves it, so read the file.)
+vm cat /etc/fstab | awk '$2 == "/var/home" { found = 1 } END { exit !found }' ||
+  fail "/var/home is not in fstab by its real path"
 vm systemctl is-active --quiet snapper-timeline.timer || fail "snapper-timeline.timer is not running"
 vm systemctl is-active --quiet snapper-cleanup.timer || fail "snapper-cleanup.timer is not running"
 [ "$(vm stat -c %U:%a /var/home/.snapshots)" = root:750 ] || fail "/var/home/.snapshots is not only for root"
