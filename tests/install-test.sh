@@ -303,6 +303,13 @@ vm btrfs filesystem df /sysroot
 profiles=$(vm btrfs filesystem df /sysroot | awk -F'[:,] *' '$1 == "Data" || $1 == "Metadata" {print $1 "=" $2}' | sort | tr '\n' ' ' || true)
 [ "$profiles" = "Data=RAID1 Metadata=RAID1 " ] || fail "btrfs profiles are '$profiles', expected RAID1 data and metadata"
 echo "root is a RAID1 btrfs volume across both disks"
+# The OS is in a subvolume. Btrfs Assistant takes any mount with subvolid=5 for the
+# volume's top level, and doesn't find the snapshots if it is another directory.
+root=$(vm findmnt -no FSROOT /sysroot || true)
+[ "$root" = /root ] || fail "the OS is not in the btrfs subvolume 'root' (findmnt: $root)"
+top=$(vm findmnt -lnO subvolid=5 -o TARGET || true)
+[ -z "$top" ] || fail "mounted from the btrfs top level, not a subvolume: $top"
+echo "the OS is in its own subvolume"
 
 # Every member of the root is on LUKS. The slots: the passphrase and the key for
 # unattended updates, but no TPM.

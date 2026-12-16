@@ -164,6 +164,8 @@ doesn't delete it.
 
 This needs `/home` to be a btrfs subvolume, which the installer creates.
 Machines installed before this was added take no snapshots: reinstall them.
+The installer also puts the OS in a subvolume, `root`. On machines installed before
+that, Btrfs Assistant can't find the snapshots: use the terminal, or reinstall them.
 
 ## btrfs maintenance
 

@@ -40,7 +40,11 @@ xconfig --startxonboot
 # writes to an ESP behind md's back. bootupd installs and updates the first
 # disk's ESP (/boot/efi); esp-sync copies it to the others (see %post).
 # /home is a subvolume of the btrfs volume, so that snapper can snapshot it
-# (btrfs only snapshots whole subvolumes).
+# (btrfs only snapshots whole subvolumes). The OS is in another, root, and not in
+# the volume's top level: there, bootc's mounts of /etc and /var look like mounts of
+# the top level to Btrfs Assistant, and it can't find the snapshots. Anaconda puts
+# rootflags=subvol=root on the kernel command line, which systemd adds to the
+# image's rootflags=degraded.
 # Every member of the btrfs volume is encrypted with LUKS. No passphrase is set
 # here, so Anaconda asks for one before it shows its hub. Booting takes
 # the passphrase, except after the nightly update (/usr/libexec/luks-unattended in
@@ -92,9 +96,11 @@ raid=
     members="$members btrfs.$n"
   done
   [ -n "$boot" ] && echo "raid /boot --level=RAID1 --fstype=ext4 --device=boot$boot"
-  echo "btrfs / --label=root $raid$members"
-  # The last argument is the volume it is in, by its label.
-  echo "btrfs /home --subvol --name=home root"
+  echo "btrfs none --label=mini-server $raid$members"
+  # The last argument is the volume it is in, by its label. Anaconda looks for
+  # subvolumes by that name too, so no subvolume can have the same one.
+  echo "btrfs / --subvol --name=root mini-server"
+  echo "btrfs /home --subvol --name=home mini-server"
 } > /tmp/part.ks
 cat /tmp/part.ks
 %end
