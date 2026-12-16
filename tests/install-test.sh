@@ -423,13 +423,16 @@ if [ "$CHECK_GUI" = 1 ]; then
   echo "graphical.target is the default and gdm is running"
 fi
 
-# The server's services are quadlets wanted by headless.target. Without its config
-# file, indefinite-articles is skipped rather than failing.
+# The server's services are quadlets wanted by headless.target. Until a
+# password is set in its config file, indefinite-articles is skipped rather than failing.
 vm systemctl show -P Wants headless.target | grep -qw indefinite-articles.service ||
   fail "headless.target does not start indefinite-articles"
-vm systemctl start indefinite-articles.service || fail "indefinite-articles fails without a config file"
-[ "$(vm systemctl show -P ConditionResult indefinite-articles.service)" = no ] ||
-  fail "indefinite-articles is not skipped without a config file"
+vm systemctl start indefinite-articles.service || fail "indefinite-articles fails without a password"
+[ "$(vm systemctl show -P Result indefinite-articles.service)" = exec-condition ] ||
+  fail "indefinite-articles is not skipped without a password"
+config=$(vm stat -c %u:%g:%a /etc/indefinite-articles/indefinite-articles.toml || true)
+[ "$config" = 2000000999:2000000999:600 ] ||
+  fail "indefinite-articles.toml has the wrong owner or mode: '$config'"
 # Starting it also starts Ollama, even when it is skipped.
 vm curl -sSf --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:11434/api/version ||
   { vm journalctl -b -u ollama.service --no-pager || true; fail "Ollama does not start with indefinite-articles"; }

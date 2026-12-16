@@ -1,17 +1,15 @@
-# Template for indefinite-articles' config, from its own default with this server's
-# settings filled in. Copy it to indefinite-articles.toml, which lets the service start
-# (see the README), and edit the copy: updates replace this file.
+# indefinite-articles' config. The service starts once a password is set below.
 #
-# After editing the copy:
+# Only the service and root can read this file, as it holds the passwords and the
+# Claude token. Edit it with:
+#   sudoedit /etc/indefinite-articles/indefinite-articles.toml
 #   sudo systemctl restart indefinite-articles
 # Test with:
 #   sudo podman exec indefinite-articles indefinite-articles check --send-test
 #
 # Other settings (ranking, fetching, the LLM) are in defaults.toml in the container. To
-# change one, add it to the copy under the same [section]. To list them:
+# change one, add it here under the same [section]. To list them:
 #   sudo podman exec indefinite-articles cat /etc/indefinite-articles/defaults.toml
-#
-# Everyone can read the copy: don't put passwords in it.
 
 [general]
 digest_time = "07:00"            # local time, HH:MM
@@ -33,6 +31,12 @@ interests = """
 I dislike product announcements, celebrity news and listicles.
 """
 
+[llm]
+# To use Claude instead of a local LLM, set the token from `claude setup-token` and
+# uncomment the provider. Ollama still does the first ranking.
+# provider = "claude-code"
+claude_token = ""
+
 [email]
 to = "you@example.com"           # where digests are sent; replies from here are read
 from = "Indefinite Articles <indefinite-articles@example.com>"
@@ -45,7 +49,7 @@ host = "smtp.example.com"
 port = 587
 security = "starttls"            # starttls | ssl | none
 username = "indefinite-articles@example.com"
-password_file = "/run/secrets/smtp-password"   # the podman secret smtp-password
+password = ""
 
 [email.imap]
 # The mailbox that receives your replies (the "from" account above).
@@ -53,7 +57,7 @@ host = "imap.example.com"
 port = 993
 security = "ssl"                 # ssl | starttls | none
 username = "indefinite-articles@example.com"
-password_file = "/run/secrets/imap-password"   # the podman secret imap-password
+password = ""
 folder = "INBOX"
 # processed_folder = "indefinite-articles"   # move handled replies here
 

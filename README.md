@@ -54,23 +54,18 @@ health check doesn't look at these services.
 ### indefinite-articles
 
 [indefinite-articles](https://github.com/MartinRixham/indefinite-articles) emails a
-daily list of articles. It is skipped until it has a config file. It uses
+daily list of articles. Its config file is made at boot, readable only by the service
+(and root), and the service is skipped until a password is set in it. It uses
 Ollama, which is in the image, starts with it and runs on the integrated GPU. The
 first start downloads the models set under `[llm]` to `/var/lib/ollama` (several GB).
 
 ```sh
-# 1. Copy the template and set the email addresses, servers and usernames.
-#    Everyone can read this file: don't put passwords in it.
-cd /etc/indefinite-articles
-sudo cp indefinite-articles.toml.example indefinite-articles.toml
-sudoedit indefinite-articles.toml
+# 1. Set the email addresses, servers, usernames and passwords (password under
+#    [email.smtp] and [email.imap]). To use Claude, also set claude_token under [llm]
+#    to a token from `claude setup-token`, and uncomment the provider.
+sudoedit /etc/indefinite-articles/indefinite-articles.toml
 
-# 2. The mailbox's passwords, typed without showing them.
-for s in smtp-password imap-password; do
-  read -rsp "$s: " p && printf %s "$p" | sudo podman secret create "$s" -; echo
-done; unset p
-
-# 3. Start and test it.
+# 2. Start and test it.
 sudo systemctl start indefinite-articles
 sudo podman exec indefinite-articles indefinite-articles check --send-test
 journalctl -u indefinite-articles -f
