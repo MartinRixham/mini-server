@@ -1,0 +1,5 @@
+# Compress the btrfs volume. The option is for the whole filesystem, and the first
+# mount, the root's, decides it: in fstab, on /home, it does nothing. systemd
+# joins this to the other rootflags= (10-btrfs-degraded.toml and the installer's
+# subvol=root). Files written before stay as they are.
+kargs = ["rootflags=compress=zstd:1"]
