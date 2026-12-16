@@ -435,7 +435,9 @@ fi
 vm systemctl show -P Wants headless.target | grep -qw indefinite-articles.service ||
   fail "headless.target does not start indefinite-articles"
 vm systemctl start indefinite-articles.service || fail "indefinite-articles fails without a password"
-[ "$(vm systemctl show -P Result indefinite-articles.service)" = exec-condition ] ||
+# From the journal: systemd unloads the skipped unit, so its Result is already lost.
+vm "journalctl --sync; journalctl -b -u indefinite-articles.service -o cat |
+  grep -q \"Skipped due to 'exec-condition'\"" ||
   fail "indefinite-articles is not skipped without a password"
 config=$(vm stat -c %u:%g:%a /etc/indefinite-articles/indefinite-articles.toml || true)
 [ "$config" = 2000000999:2000000999:600 ] ||
