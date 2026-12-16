@@ -1,4 +1,4 @@
-# No boot splash: without rhgb it only shows text anyway, and plymouthd sometimes
-# crashes at boot, which leaves the system "degraded". systemd asks for the disks'
-# passphrase on the console instead.
-kargs = ["plymouth.enable=0"]
+# Ask for the disks' passphrase on a graphical screen (Plymouth) instead of the text
+# console. It uses the keyboard layout of vconsole.keymap, which the installer sets.
+# With a serial console (console=ttyS0), Plymouth shows text on it instead.
+kargs = ["rhgb"]

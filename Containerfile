@@ -15,13 +15,16 @@ FROM quay.io/fedora/fedora-bootc:45
 # - multipathd-queueing fails at every shutdown when multipathd isn't running.
 # - ollama-base and ollama-vulkan, not ollama: that also installs the ROCm backend,
 #   which takes 6 GB, and AMD doesn't support ROCm on the server's Ryzen 7 7730U.
+# - plymouth-system-theme: the graphical passphrase prompt (kargs.d/40-plymouth.toml).
+#   Plymouth comes with Fedora Server, but only with text themes.
 # - cage runs Iotas without a display for iotas-sync@.service.
 # - systemd-tmpfiles needs /usr/local/sbin, and can't make it: /usr is read-only.
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
       libvirt-daemon-config-network snapper btrfs-assistant \
-      btrfsmaintenance ollama-base ollama-vulkan mesa-vulkan-drivers cage && \
+      btrfsmaintenance ollama-base ollama-vulkan mesa-vulkan-drivers cage \
+      plymouth-system-theme && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog gnome-software-rpm-ostree \
       PackageKit-command-not-found && \

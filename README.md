@@ -13,6 +13,9 @@ disks, and once the updated system passes its health check (below) that key is
 removed. So updates and rollbacks need nobody, but **after a power cut, a crash or
 a reboot by hand the server is down until someone types the passphrase**.
 
+The prompt is graphical and shows the keyboard layout it uses, which is the one chosen
+in the installer.
+
 To reboot by hand without typing it:
 
 ```sh
