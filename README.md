@@ -30,8 +30,7 @@ whole machine that was unplugged and taken away. It does not protect:
 A machine without a TPM 2.0 downloads updates but doesn't reboot into them: they are
 applied when someone reboots it. The same goes if
 `systemctl status luks-unattended-setup.service` shows a failure; it says how to fix
-it. Machines installed before this was added are not encrypted and keep working:
-reinstall them to encrypt them.
+it.
 
 ## Server services
 
@@ -163,9 +162,6 @@ directory. The directory is made when the user logs in, and deleting a user
 doesn't delete it.
 
 This needs `/home` to be a btrfs subvolume, which the installer creates.
-Machines installed before this was added take no snapshots: reinstall them.
-The installer also puts the OS in a subvolume, `root`. On machines installed before
-that, Btrfs Assistant can't find the snapshots: use the terminal, or reinstall them.
 
 ## btrfs maintenance
 
