@@ -1,0 +1,9 @@
+# The server without the desktop: everything in multi-user.target plus the server's
+# services, which are quadlets (/usr/share/containers/systemd) with
+# WantedBy=headless.target. graphical.target doesn't start them.
+[Unit]
+Description=Headless Server
+Requires=multi-user.target
+Conflicts=rescue.service rescue.target
+After=multi-user.target rescue.service rescue.target
+AllowIsolate=yes
