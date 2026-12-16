@@ -4,3 +4,5 @@
 /var/lib/user-containers/[0-9]+(/.*)?    system_u:object_r:data_home_t:s0
 /var/lib/user-containers/[0-9]+/(overlay|overlay-images|overlay-layers|overlay-containers|artifacts)(/.*)?    system_u:object_r:container_ro_file_t:s0
 /var/lib/user-containers/[0-9]+/volumes/[^/]*/.*    system_u:object_r:container_file_t:s0
+# indefinite-articles' data, used by its container.
+/var/home/indefinite-articles(/.*)?    system_u:object_r:container_file_t:s0

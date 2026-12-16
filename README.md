@@ -33,6 +33,64 @@ applied when someone reboots it. The same goes if
 it. Machines installed before this was added are not encrypted and keep working:
 reinstall them to encrypt them.
 
+## Server services
+
+The server's services are containers, defined as quadlets in
+`files/usr/share/containers/systemd/`. `headless.target` starts them, with everything
+in `multi-user.target` but not the desktop. Machines boot to the desktop by default,
+which doesn't start them. To switch a machine over:
+
+```sh
+sudo systemctl set-default headless.target
+sudo systemctl isolate headless.target   # now, without a reboot: closes the desktop
+```
+
+Don't use `systemd.unit=` on the kernel command line instead: the health check (below)
+goes by the default target, and would expect the desktop.
+
+`podman-auto-update.timer` installs new versions of the containers every night. The
+health check doesn't look at these services.
+
+### indefinite-articles
+
+[indefinite-articles](https://github.com/MartinRixham/indefinite-articles) emails a
+daily list of articles. It is skipped until it has a config file. It uses
+Ollama, which is in the image, starts with it and runs on the integrated GPU. The
+first start downloads the models set under `[llm]` to `/var/lib/ollama` (several GB).
+
+```sh
+# 1. Set the email addresses and servers, and password_file = "/run/secrets/smtp-password"
+#    under [email.smtp] and "/run/secrets/imap-password" under [email.imap].
+#    Everyone can read this file: don't put passwords in it.
+sudo mkdir -p /etc/indefinite-articles
+sudo podman run --rm --entrypoint cat ghcr.io/martinrixham/indefinite-articles:latest \
+  /etc/indefinite-articles/indefinite-articles.toml |
+  sudo tee /etc/indefinite-articles/indefinite-articles.toml > /dev/null
+sudoedit /etc/indefinite-articles/indefinite-articles.toml
+
+# 2. The mailbox's passwords, typed without showing them.
+for s in smtp-password imap-password; do
+  read -rsp "$s: " p && printf %s "$p" | sudo podman secret create "$s" -; echo
+done; unset p
+
+# 3. Start and test it.
+sudo systemctl start indefinite-articles
+sudo podman exec indefinite-articles indefinite-articles check --send-test
+journalctl -u indefinite-articles -f
+```
+
+Its data, such as the database of articles and your ratings, is in
+`/home/indefinite-articles`, so it is in the home snapshots (below). To go back to a
+snapshot (root's shell, as only root can read them):
+
+```sh
+sudo -i
+systemctl stop indefinite-articles
+mv /home/indefinite-articles /home/indefinite-articles.old
+cp -a /home/.snapshots/NUMBER/snapshot/indefinite-articles /home/
+systemctl start indefinite-articles
+```
+
 ## Automatic rollback
 
 Machines install updates and reboot into them every night. Firmware and

@@ -423,6 +423,22 @@ if [ "$CHECK_GUI" = 1 ]; then
   echo "graphical.target is the default and gdm is running"
 fi
 
+# The server's services are quadlets wanted by headless.target. Without its config
+# file, indefinite-articles is skipped rather than failing.
+vm systemctl show -P Wants headless.target | grep -qw indefinite-articles.service ||
+  fail "headless.target does not start indefinite-articles"
+vm systemctl start indefinite-articles.service || fail "indefinite-articles fails without a config file"
+[ "$(vm systemctl show -P ConditionResult indefinite-articles.service)" = no ] ||
+  fail "indefinite-articles is not skipped without a config file"
+# Starting it also starts Ollama, even when it is skipped.
+vm curl -sSf --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:11434/api/version ||
+  { vm journalctl -b -u ollama.service --no-pager || true; fail "Ollama does not start with indefinite-articles"; }
+dir=$(vm stat -c %u:%g:%a:%C /var/home/indefinite-articles || true)
+[ "$dir" = 2000000999:2000000999:700:system_u:object_r:container_file_t:s0 ] ||
+  fail "/var/home/indefinite-articles has the wrong owner, mode or SELinux label: '$dir'"
+vm systemctl is-active --quiet podman-auto-update.timer || fail "podman-auto-update.timer is not running"
+echo "headless.target starts the server's services"
+
 grep -qw rootflags=degraded <<<"$(vm cat /proc/cmdline)" ||
   fail "rootflags=degraded is not on the kernel command line: $(vm cat /proc/cmdline)"
 vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is not enabled"

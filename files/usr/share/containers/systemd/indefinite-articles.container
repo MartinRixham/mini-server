@@ -1,0 +1,40 @@
+# https://github.com/MartinRixham/indefinite-articles: emails a daily list of
+# articles picked by an LLM. Set it up as described in the README; until its config
+# file exists, it is skipped.
+[Unit]
+Description=Article recommender (daily email digest, learns from replies)
+ConditionPathExists=/etc/indefinite-articles/indefinite-articles.toml
+Wants=ollama.service
+After=ollama.service
+
+[Container]
+ContainerName=indefinite-articles
+Image=ghcr.io/martinrixham/indefinite-articles:latest
+AutoUpdate=registry
+# To reach Ollama, which only listens on localhost.
+Network=host
+# digest_time is in the server's time zone.
+Timezone=local
+# In /home to be in its snapshots. tmpfiles.d/indefinite-articles.conf makes it.
+Volume=/var/home/indefinite-articles:/var/lib/indefinite-articles:Z
+Volume=/etc/indefinite-articles/indefinite-articles.toml:/etc/indefinite-articles/indefinite-articles.toml:ro,Z
+# The image runs as UID 999, which is polkitd on the host: use host IDs that nothing
+# else has.
+UIDMap=0:2000000000:65536
+GIDMap=0:2000000000:65536
+Secret=smtp-password,uid=999,mode=0400
+Secret=imap-password,uid=999,mode=0400
+DropCapability=all
+NoNewPrivileges=true
+
+[Service]
+# The first start downloads the image.
+TimeoutStartSec=15min
+Restart=on-failure
+# Wait for Ollama to come up instead of giving up after 5 quick retries.
+RestartSec=30s
+# 78: Ollama runs the model on the CPU only; don't keep retrying.
+RestartPreventExitStatus=78
+
+[Install]
+WantedBy=headless.target

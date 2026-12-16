@@ -13,12 +13,14 @@ FROM quay.io/fedora/fedora-bootc:45
 # - rpm-ostree-countme (usage statistics) fails when the mirrors are unreachable.
 #   Masked, as presets would re-enable it at first boot.
 # - multipathd-queueing fails at every shutdown when multipathd isn't running.
+# - ollama-base and ollama-vulkan, not ollama: that also installs the ROCm backend,
+#   which takes 6 GB, and AMD doesn't support ROCm on the server's Ryzen 7 7730U.
 # - systemd-tmpfiles needs /usr/local/sbin, and can't make it: /usr is read-only.
 RUN dnf -y group install --exclude=gnome-boxes \
       server-product-environment gnome-desktop && \
     dnf -y install greenboot virt-manager libvirt-daemon-kvm \
       libvirt-daemon-config-network snapper btrfs-assistant \
-      btrfsmaintenance && \
+      btrfsmaintenance ollama-base ollama-vulkan mesa-vulkan-drivers && \
     dnf -y install --enablerepo=updates-testing 'bootupd >= 0.4.0' && \
     dnf -y remove mcelog gnome-software-rpm-ostree \
       PackageKit-command-not-found && \
@@ -59,6 +61,9 @@ RUN dnf -y group install --exclude=gnome-boxes \
 # btrfsmaintenance-refresh-cron.sh makes the timers from it but hides errors, so
 # check them. The .path unit reruns it when the file changes on a machine.
 #
+# Server services: quadlets in files/usr/share/containers/systemd, started by
+# headless.target. podman-auto-update.timer updates their images every night.
+#
 # Rollback: for a new image, greenboot sets a boot counter on the ESP, as GRUB
 # can't write to the md /boot (see 08_greenboot.cfg). GRUB counts down every boot
 # and the health check (greenboot/check/required.d) clears the counter, or reboots
@@ -73,7 +78,7 @@ RUN kver=$(ls /usr/lib/modules) && \
     ln -s initramfs.img "/usr/lib/modules/$kver/initrd" && \
     systemctl enable disk-health.timer esp-sync.service luks-unattended-setup.service \
       luks-unattended-disarm.service greenboot-healthcheck.service \
-      snapper-timeline.timer snapper-cleanup.timer && \
+      snapper-timeline.timer snapper-cleanup.timer podman-auto-update.timer && \
     sed 's|^SUBVOLUME=.*|SUBVOLUME="/var/home"|' \
       /usr/share/snapper/config-templates/default > /etc/snapper/configs/home && \
     grep -qx 'SUBVOLUME="/var/home"' /etc/snapper/configs/home && \
