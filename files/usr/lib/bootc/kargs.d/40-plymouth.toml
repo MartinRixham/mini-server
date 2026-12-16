@@ -1,0 +1,4 @@
+# No boot splash: without rhgb it only shows text anyway, and plymouthd sometimes
+# crashes at boot, which leaves the system "degraded". systemd asks for the disks'
+# passphrase on the console instead.
+kargs = ["plymouth.enable=0"]
