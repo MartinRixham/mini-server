@@ -25,7 +25,7 @@ keyboard --vckeymap=gb --xlayouts=gb
 timezone Europe/London --utc
 # Without this, Anaconda saves a NIC it didn't bring up with autoconnect=no,
 # and that profile stops NetworkManager making its automatic DHCP connection.
-network --device=link --bootproto=dhcp --onboot=yes --activate
+network --device=link --bootproto=dhcp --onboot=yes --activate --hostname=miniserver
 # Anaconda sets the default systemd target itself, overriding the image's
 # graphical.target with multi-user.target after a text install. Keep graphical.
 xconfig --startxonboot
