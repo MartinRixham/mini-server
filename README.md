@@ -91,6 +91,12 @@ cp -a /home/.snapshots/NUMBER/snapshot/indefinite-articles /home/
 systemctl start indefinite-articles
 ```
 
+## Cockpit
+
+[Cockpit](https://cockpit-project.org), a web console for the server, is at
+`https://miniserver.local:9090` (or the server's IP address). Log in with your user
+name and password. The browser warns about the certificate, which is self-signed.
+
 ## Automatic rollback
 
 Machines install updates and reboot into them every night. Firmware and

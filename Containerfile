@@ -89,6 +89,12 @@ RUN kver=$(ls /usr/lib/modules) && \
     grep -qx 'OnCalendar=monthly' /etc/systemd/system/btrfs-scrub.timer.d/schedule.conf && \
     grep -qx 'OnCalendar=weekly' /etc/systemd/system/btrfs-balance.timer.d/schedule.conf
 
+# Cockpit: the web console on port 9090, which comes with Fedora Server. The
+# default firewall zone, public, doesn't let it in.
+RUN systemctl enable cockpit.socket && \
+    firewall-offline-cmd --add-service=cockpit && \
+    firewall-offline-cmd --query-service=cockpit
+
 # Users' containers (toolboxes included) are stored in /var/lib/user-containers,
 # so home snapshots don't keep deleted ones (storage.rootless.conf.d). semanage
 # regenerates file_contexts.local from its own copy when used on a machine, so put

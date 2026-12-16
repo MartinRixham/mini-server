@@ -445,6 +445,11 @@ vm systemctl is-enabled --quiet disk-health.timer || fail "disk-health.timer is 
 vm systemctl start disk-health.service || fail "disk-health reports a problem with both disks present"
 echo "degraded boot is set up and disk-health passes"
 
+vm systemctl is-active --quiet cockpit.socket || fail "cockpit.socket is not running"
+vm firewall-cmd --quiet --query-service=cockpit || fail "the firewall blocks Cockpit"
+vm 'curl -ksSf -o /dev/null https://localhost:9090/' || fail "Cockpit does not answer on port 9090"
+echo "Cockpit is running"
+
 [ "$(vm systemctl is-enabled rpm-ostree-countme.timer || true)" = masked ] ||
   fail "rpm-ostree-countme.timer is not masked"
 
