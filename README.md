@@ -89,18 +89,19 @@ Machines installed before this was added take no snapshots: reinstall them.
 
 ## btrfs maintenance
 
-Two jobs look after the disks, after the nightly update:
+Two jobs look after the disks, shortly after midnight:
 
-- On the first Saturday of the month, a scrub reads everything and repairs
+- On the first day of the month, a scrub reads everything and repairs
   damaged data from the other disk. If it finds errors, `disk-health.service`
   fails and the problem is shown at SSH login.
-- Every Sunday, a balance frees up chunks of the disk that are nearly empty. It
+- Every Monday, a balance frees up chunks of the disk that are nearly empty. It
   is skipped while `disk-health.service` reports a problem.
 
 Fedora's `fstrim.timer` trims SSDs weekly, and snapper deletes old snapshots
 every hour. To see what happened on a machine, run
 `sudo btrfs scrub status /var` and `journalctl -u btrfs-scrub -u btrfs-balance`.
-The schedule is in `files/etc/sysconfig/btrfsmaintenance`.
+The schedule is in `files/etc/sysconfig/btrfsmaintenance`, and Btrfs Assistant
+shows it on a machine.
 
 ## Signed images
 

@@ -453,10 +453,10 @@ echo "home directories are snapshotted"
 
 # btrfs maintenance: the timers have our schedule, and the jobs do their work.
 # The scripts always exit 0, even when they skip the filesystem: check the results.
-for job in "btrfs-scrub Sat" "btrfs-balance Sun"; do
-  read -r unit day <<<"$job"
+for job in "btrfs-scrub *-*-01 00:00:00" "btrfs-balance Mon *-*-* 00:00:00"; do
+  read -r unit time <<<"$job"
   vm systemctl is-active --quiet "$unit.timer" || fail "$unit.timer is not running"
-  vm systemctl show -P TimersCalendar "$unit.timer" | grep -q "OnCalendar=$day " ||
+  vm systemctl show -P TimersCalendar "$unit.timer" | grep -qF "OnCalendar=$time " ||
     fail "$unit.timer does not have the schedule from /etc/sysconfig/btrfsmaintenance"
   # --wait: these services count as started before they are done.
   vm systemctl start --wait "$unit.service" || fail "$unit.service failed"

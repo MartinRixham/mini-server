@@ -1,22 +1,24 @@
-# btrfs maintenance schedule (see /usr/share/btrfsmaintenance). The periods are
-# systemd calendar times. btrfsmaintenance-refresh turns them into timers: in
-# the image build, and on a machine when this file is changed there.
+# btrfs maintenance schedule (see /usr/share/btrfsmaintenance). Use only
+# none, daily, weekly or monthly as periods: Btrfs Assistant shows anything else
+# as none, and would then save that. btrfsmaintenance-refresh turns them into
+# timers: in the image build, and on a machine when this file is changed there.
 #
 # /var, because / is an overlay and /sysroot is read-only. Both jobs work on the
-# whole filesystem, /home included. They start after the nightly update, which
-# reboots between 4 and 6 am UTC (see bootc-fetch-apply-updates.timer.d).
+# whole filesystem, /home included. They start between midnight and 1 am, and a
+# reboot for the nightly update (from 4 am UTC, see
+# bootc-fetch-apply-updates.timer.d) stops a job that is still running.
 
 # Scrub: read everything, and repair what is damaged from the other disk.
-# The first Saturday of the month.
+# The first day of the month.
 BTRFS_SCRUB_MOUNTPOINTS="/var"
-BTRFS_SCRUB_PERIOD="Sat *-*-01..07 06:00:00 UTC"
+BTRFS_SCRUB_PERIOD="monthly"
 BTRFS_SCRUB_PRIORITY="idle"
 BTRFS_SCRUB_READ_ONLY="false"
 
 # Balance: pack together chunks that are nearly empty (at most this % used), so
-# that their space can be used for something else. Every Sunday.
+# that their space can be used for something else. Every Monday.
 BTRFS_BALANCE_MOUNTPOINTS="/var"
-BTRFS_BALANCE_PERIOD="Sun *-*-* 06:00:00 UTC"
+BTRFS_BALANCE_PERIOD="weekly"
 BTRFS_BALANCE_DUSAGE="5 10"
 BTRFS_BALANCE_MUSAGE="5"
 

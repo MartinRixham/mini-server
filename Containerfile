@@ -81,8 +81,8 @@ RUN kver=$(ls /usr/lib/modules) && \
     /usr/share/btrfsmaintenance/btrfsmaintenance-refresh-cron.sh systemd-timer && \
     systemctl enable btrfsmaintenance-refresh.path && \
     systemctl is-enabled btrfs-scrub.timer btrfs-balance.timer && \
-    grep -qx 'OnCalendar=Sat .*' /etc/systemd/system/btrfs-scrub.timer.d/schedule.conf && \
-    grep -qx 'OnCalendar=Sun .*' /etc/systemd/system/btrfs-balance.timer.d/schedule.conf
+    grep -qx 'OnCalendar=monthly' /etc/systemd/system/btrfs-scrub.timer.d/schedule.conf && \
+    grep -qx 'OnCalendar=weekly' /etc/systemd/system/btrfs-balance.timer.d/schedule.conf
 
 # Users' containers (toolboxes included) are stored in /var/lib/user-containers,
 # so home snapshots don't keep deleted ones (storage.rootless.conf.d). semanage
